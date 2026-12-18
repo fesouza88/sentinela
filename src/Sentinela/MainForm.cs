@@ -20,6 +20,8 @@ public sealed class MainForm : Form
     private readonly NotifyIcon _bandeja = new();
     private readonly System.Windows.Forms.Timer _timer = new();
 
+    private readonly AbaDispositivos _abaDispositivos;
+    private DateTime _ultimaVarreduraRede = DateTime.MinValue;
     private List<Achado> _achados = new();
     private readonly HashSet<string> _jaAvisados = new();
     private readonly HashSet<string> _jaPerguntados = new();
@@ -41,6 +43,7 @@ public sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 9.5f);
 
+        _abaDispositivos = new AbaDispositivos(_config, () => VerificarAsync(manual: true, varrerRede: true));
         MontarTela();
         MontarBandeja();
 
@@ -127,7 +130,15 @@ public sealed class MainForm : Form
         var status = new StatusStrip();
         status.Items.Add(_rodape);
 
-        Controls.Add(_lista);
+        var abas = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
+        var abaAlertas = new TabPage("Alertas");
+        abaAlertas.Controls.Add(_lista);
+        var abaRede = new TabPage("Dispositivos na rede");
+        abaRede.Controls.Add(_abaDispositivos);
+        abas.TabPages.Add(abaAlertas);
+        abas.TabPages.Add(abaRede);
+
+        Controls.Add(abas);
         Controls.Add(_painelStatus);
         Controls.Add(barra);
         Controls.Add(status);
@@ -186,23 +197,27 @@ public sealed class MainForm : Form
 
     // ================================================================ Varredura
 
-    private async Task VerificarAsync(bool manual)
+    private async Task VerificarAsync(bool manual, bool? varrerRede = null)
     {
         if (_varrendo) return;
+        // Pingar a rede inteira é mais pesado: na verificação manual ou a cada 5 minutos no monitor
+        bool rede = varrerRede ?? (manual || DateTime.Now - _ultimaVarreduraRede > TimeSpan.FromMinutes(5));
+        if (rede) _ultimaVarreduraRede = DateTime.Now;
         _varrendo = true;
         _btnVerificar.Enabled = false;
-        if (manual) _rodape.Text = "Verificando sessões, conexões, ferramentas remotas e eventos de login...";
+        if (manual) _rodape.Text = "Verificando sessões, conexões, ferramentas remotas, eventos de login e dispositivos da rede...";
 
         try
         {
             var inicio = DateTime.Now;
             var (lista, pedidos) = await Task.Run(() =>
             {
-                var l = Varredor.Executar(_config, out var p);
+                var l = Varredor.Executar(_config, out var p, rede);
                 return (l, p);
             });
             _achados = lista;
             PreencherLista();
+            _abaDispositivos.Recarregar();
             AtualizarStatus();
             Avisar();
             Enfileirar(pedidos);
@@ -332,7 +347,7 @@ public sealed class MainForm : Form
 
         var erro = Acoes.EncerrarProcesso(pid);
         if (erro is not null) MessageBox.Show(this, erro, "Não foi possível encerrar", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        _ = VerificarAsync(manual: true);
+        _ = VerificarAsync(manual: true, varrerRede: false);
     }
 
     private void BloquearSelecionado()
@@ -469,6 +484,16 @@ public sealed class MainForm : Form
                     erro = Acoes.EncerrarFerramenta(a.Ferramenta);
                 break;
 
+            case Escolha.LiberarDispositivo or Escolha.ManterBloqueado when a.Mac is not null:
+                Dispositivo? disp;
+                lock (_config) disp = _config.DispositivoPorMac(a.Mac);
+                if (disp is not null)
+                {
+                    if (escolha == Escolha.LiberarDispositivo) AbaDispositivos.Aplicar(_config, new[] { disp }, bloquear: false);
+                    lock (_config) { disp.Conhecido = true; _config.Salvar(); }
+                }
+                break;
+
             case Escolha.ConfiarId:
                 lock (_config)
                 {
@@ -482,13 +507,26 @@ public sealed class MainForm : Form
         catch { }
 
         if (erro is not null) MessageBox.Show(this, erro, "Algo não deu certo", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        if (escolha is not (Escolha.Depois or Escolha.ManterBloqueado)) _ = VerificarAsync(manual: true);
-        else PreencherLista();
+        if (escolha is not (Escolha.Depois or Escolha.ManterBloqueado)) _ = VerificarAsync(manual: true, varrerRede: false);
+        else { PreencherLista(); _abaDispositivos.Recarregar(); }
     }
 
     private void ConfiarSelecionado()
     {
         if (Selecionado() is not { } a) return;
+        if (a.Mac is not null)
+        {
+            lock (_config)
+            {
+                if (_config.DispositivoPorMac(a.Mac) is { } d) d.Conhecido = true;
+                _config.Salvar();
+            }
+            _achados.Remove(a);
+            PreencherLista();
+            _abaDispositivos.Recarregar();
+            AtualizarStatus();
+            return;
+        }
         lock (_config)
         {
             if (!_config.Confiaveis.Contains(a.Chave, StringComparer.OrdinalIgnoreCase))
@@ -531,7 +569,7 @@ public sealed class MainForm : Form
         f.Controls.Add(rodape);
         f.AcceptButton = fechar;
         f.ShowDialog(this);
-        _ = VerificarAsync(manual: true);
+        _ = VerificarAsync(manual: true, varrerRede: false);
     }
 
     private void AceitarLinhaBase()
@@ -540,7 +578,7 @@ public sealed class MainForm : Form
                                   "Faça isso só se você reconhece os itens novos que aparecem na lista.",
                 "Aceitar estado atual", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         VarreduraPersistencia.RedefinirLinhaBase();
-        _ = VerificarAsync(manual: true);
+        _ = VerificarAsync(manual: true, varrerRede: false);
     }
 
     private void Exportar()

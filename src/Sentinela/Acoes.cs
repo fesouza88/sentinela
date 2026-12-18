@@ -74,6 +74,23 @@ internal static class Acoes
         catch (Exception ex) { return ex.Message; }
     }
 
+    public static string NomeRegraDispositivo(string mac) => $"Sentinela - dispositivo {mac}";
+
+    /// <summary>Bloqueia (ou atualiza o IP do bloqueio de) um aparelho da rede. ip null = só remove a regra.</summary>
+    public static string? RegraDispositivo(string mac, string? ipTexto)
+    {
+        try
+        {
+            Executar("netsh.exe", "advfirewall", "firewall", "delete", "rule", $"name={NomeRegraDispositivo(mac)}");
+            if (ipTexto is null) return null;
+            if (!IPAddress.TryParse(ipTexto, out var ip)) return "Endereço IP inválido.";
+            var r = Executar("netsh.exe", "advfirewall", "firewall", "add", "rule",
+                $"name={NomeRegraDispositivo(mac)}", "dir=in", "action=block", $"remoteip={ip}", "enable=yes");
+            return r.Codigo == 0 ? null : r.Saida;
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
     // ---------------------------------------------------- Processo
 
     public static string? EncerrarProcesso(int pid)

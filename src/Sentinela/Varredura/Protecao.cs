@@ -1,6 +1,6 @@
 namespace Sentinela.Varredura;
 
-public enum TipoPedido { IpBloqueado, FalhaAoBloquear, AcessoPorFerramenta }
+public enum TipoPedido { IpBloqueado, FalhaAoBloquear, AcessoPorFerramenta, DispositivoBloqueado }
 
 /// <summary>Algo que aconteceu sozinho e espera a decisão do usuário.</summary>
 public sealed record Pedido(TipoPedido Tipo, Achado Achado, string? Erro = null);

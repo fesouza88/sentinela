@@ -11,7 +11,8 @@ public enum Escolha
     Permitir,
     EncerrarFerramenta,
     ConfiarId,
-    TentarDeNovo
+    TentarDeNovo,
+    LiberarDispositivo
 }
 
 /// <summary>Janela que aparece sozinha (por cima de tudo) quando o Sentinela bloqueia algo.</summary>
@@ -39,6 +40,10 @@ public sealed class DecisaoForm : Form
                 "O Sentinela bloqueou este IP no Firewall do Windows e derrubou as conexões abertas. " +
                 (duracaoHoras > 0 ? $"O bloqueio vale por {duracaoHoras} h, a menos que você decida outra coisa." : "O bloqueio é permanente.") +
                 "\nVocê quer manter o bloqueio ou permitir esse acesso?"),
+            TipoPedido.DispositivoBloqueado => (Color.FromArgb(198, 40, 40),
+                "Dispositivo novo bloqueado",
+                "Um aparelho que nunca tinha aparecido entrou na sua rede. O Sentinela impediu que ele acesse este PC " +
+                "(ele continua na rede e com internet). Se for seu ou de alguém de confiança, libere."),
             TipoPedido.FalhaAoBloquear => (Color.FromArgb(198, 40, 40),
                 $"Não consegui bloquear {a.Ip}",
                 $"Erro do firewall: {pedido.Erro}"),
@@ -93,6 +98,10 @@ public sealed class DecisaoForm : Form
                 if (duracaoHoras > 0) Botao("Bloquear para sempre", Escolha.BloquearSempre);
                 Botao("Permitir este IP", Escolha.Permitir);
                 if (naFila > 0) Botao($"Manter todos bloqueados (+{naFila})", Escolha.ManterTodos);
+                break;
+            case TipoPedido.DispositivoBloqueado:
+                padrao = Botao("Manter bloqueado", Escolha.ManterBloqueado, true);
+                Botao("Liberar (é meu / conheço)", Escolha.LiberarDispositivo);
                 break;
             case TipoPedido.FalhaAoBloquear:
                 padrao = Botao("Tentar de novo", Escolha.TentarDeNovo, true);

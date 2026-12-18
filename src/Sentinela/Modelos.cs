@@ -36,6 +36,9 @@ public sealed class Achado
     /// <summary>Acesso por ferramenta remota que precisa de decisão do usuário.</summary>
     public bool PerguntarUsuario { get; init; }
 
+    /// <summary>MAC do dispositivo da rede, quando o achado for sobre um aparelho.</summary>
+    public string? Mac { get; init; }
+
     /// <summary>Nome da ferramenta (AnyDesk, TeamViewer...) quando houver.</summary>
     public string? Ferramenta { get; init; }
 
@@ -68,6 +71,16 @@ public sealed class Config
     public int DuracaoBloqueioHoras { get; set; } = 24;
     public List<string> IpsPermitidos { get; set; } = new();
     public List<Bloqueio> Bloqueios { get; set; } = new();
+
+    // ---------------------------------------------- Dispositivos da rede
+    public List<Dispositivo> Dispositivos { get; set; } = new();
+    public bool AvisarDispositivoNovo { get; set; } = true;
+    public bool BloquearDispositivoNovo { get; set; }
+    /// <summary>A primeira varredura marca tudo que já existe como conhecido.</summary>
+    public bool DispositivosLinhaBaseFeita { get; set; }
+
+    public Dispositivo? DispositivoPorMac(string? mac) =>
+        mac is null ? null : Dispositivos.FirstOrDefault(d => string.Equals(d.Mac, mac, StringComparison.OrdinalIgnoreCase));
 
     public bool IpPermitido(string? ip) =>
         ip is not null && IpsPermitidos.Any(p => string.Equals(p, ip, StringComparison.OrdinalIgnoreCase));
@@ -122,4 +135,28 @@ public sealed class Bloqueio
     public bool Automatico { get; set; }
 
     public string ExpiraTexto => Expira is null ? "nunca (permanente)" : Expira.Value.ToString("dd/MM/yyyy HH:mm");
+}
+
+public sealed class Dispositivo
+{
+    public string Mac { get; set; } = "";
+    public string Ip { get; set; } = "";
+    public string? Apelido { get; set; }
+    public string? NomeRede { get; set; }
+    public string? Fabricante { get; set; }
+    public DateTime PrimeiraVez { get; set; } = DateTime.Now;
+    public DateTime UltimaVez { get; set; } = DateTime.Now;
+    public bool Conhecido { get; set; }
+    public bool Bloqueado { get; set; }
+    /// <summary>IP que está na regra do firewall agora (null = regra suspensa).</summary>
+    public string? RegraIp { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore] public bool Online { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool EhRoteador { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public int ConexoesComEstePc { get; set; }
+
+    public string NomeExibicao =>
+        !string.IsNullOrWhiteSpace(Apelido) ? Apelido! :
+        !string.IsNullOrWhiteSpace(NomeRede) ? NomeRede! :
+        !string.IsNullOrWhiteSpace(Fabricante) ? Fabricante! : "Dispositivo sem nome";
 }

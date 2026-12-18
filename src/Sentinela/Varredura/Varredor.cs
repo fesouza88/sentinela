@@ -3,13 +3,21 @@ namespace Sentinela.Varredura;
 /// <summary>Executa todas as verificações e junta os resultados.</summary>
 internal static class Varredor
 {
-    public static List<Achado> Executar(Config config) => Executar(config, out _);
+    public static List<Achado> Executar(Config config) => Executar(config, out _, false);
 
     /// <summary>Varre e aplica a proteção automática. Devolve os bloqueios/acessos que pedem decisão.</summary>
-    public static List<Achado> Executar(Config config, out List<Pedido> pedidos)
+    public static List<Achado> Executar(Config config, out List<Pedido> pedidos, bool varrerRede)
     {
         var ctx = new Contexto(config);
         var todos = new List<Achado>();
+        var pedidosRede = new List<Pedido>();
+
+        // Dispositivos da rede: lê a tabela ARP sempre (rápido); pinga a sub-rede só quando pedido
+        Rodar(todos, "dispositivos da rede", () =>
+        {
+            pedidosRede = GerenciadorDispositivos.Atualizar(config, ctx, varrerRede);
+            return VarreduraDispositivos.Executar(ctx);
+        });
 
         Rodar(todos, "sessões remotas", () => VarreduraSessoes.Executar(ctx));
         Rodar(todos, "conexões de rede", () => VarreduraConexoes.Executar(ctx));
@@ -21,6 +29,7 @@ internal static class Varredor
 
         var visiveis = todos.Where(a => !config.EhConfiavel(a)).ToList();
         pedidos = Protecao.Aplicar(visiveis, config, ctx);
+        pedidos.AddRange(pedidosRede);
 
         return visiveis
             .OrderByDescending(a => a.Gravidade)

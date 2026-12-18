@@ -17,6 +17,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Base de fabricantes por MAC (IEEE OUI, via pacote npm oui-data) -->
+    <EmbeddedResource Include="Recursos\oui.txt.gz" LogicalName="Sentinela.oui.txt.gz" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
   </ItemGroup>
 

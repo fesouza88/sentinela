@@ -36,6 +36,20 @@ O Sentinela lê `connection_trace.txt` / `ad_svc.trace` (AnyDesk) e `Connections
 (TeamViewer): conexão aceita nos últimos minutos abre a janela **Encerrar agora** ou
 **Fui eu / confio neste ID**; tentativas recusadas aparecem como atenção.
 
+## Dispositivos na rede
+
+Aba que lista os aparelhos da rede local (tabela ARP + varredura por ping da sub-rede + nome por DNS reverso),
+com fabricante pelo MAC (base IEEE OUI embutida, via pacote npm `oui-data`).
+
+- **Bloquear acesso a este PC**: regra de entrada no Firewall do Windows (`Sentinela - dispositivo <MAC>`).
+  O bloqueio segue o **MAC**: se o roteador der outro IP ao aparelho, a regra é atualizada; se o IP antigo
+  passar para outro aparelho, a regra é suspensa para não bloquear o inocente.
+- **Não** tira o aparelho da rede nem corta a internet dele (isso só o roteador faz).
+- Na primeira varredura, tudo que já está na rede vira "conhecido". Depois disso, aparelhos novos
+  geram aviso e, se **Bloquear dispositivos novos automaticamente** estiver ligado, são bloqueados
+  e abre a janela **Manter bloqueado / Liberar**.
+- O roteador nunca é bloqueado. Celulares com "MAC privado" aparecem como tal (o fabricante não é identificável).
+
 ## Como usar
 
 - **Verificar agora** — varredura completa sob demanda.

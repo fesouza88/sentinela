@@ -13,6 +13,8 @@ public sealed record ConexaoTcp(IPAddress Local, int PortaLocal, IPAddress Remot
     public const int Estabelecida = 5;
 }
 
+public sealed record EntradaArp(IPAddress Ip, string Mac, int Tipo, int Interface);
+
 /// <summary>Chamadas diretas à API do Windows.</summary>
 internal static class Nativo
 {
@@ -187,6 +189,48 @@ internal static class Nativo
 
     /// <summary>A porta vem em ordem de rede nos 16 bits baixos.</summary>
     private static int Porta(int valor) => ((valor & 0xFF) << 8) | ((valor >> 8) & 0xFF);
+
+    // ---------------------------------------------------------------- Tabela ARP (vizinhos na rede)
+
+    [DllImport("iphlpapi.dll")]
+    private static extern int GetIpNetTable(IntPtr table, ref int size, bool order);
+
+    /// <summary>Lê a tabela ARP do Windows: IP ↔ MAC dos aparelhos com quem o PC falou recentemente.</summary>
+    public static List<EntradaArp> ListarArp()
+    {
+        var lista = new List<EntradaArp>();
+        int tam = 0;
+        GetIpNetTable(IntPtr.Zero, ref tam, false);
+        for (int tentativa = 0; tentativa < 5; tentativa++)
+        {
+            tam += 4096;
+            IntPtr buf = Marshal.AllocHGlobal(tam);
+            try
+            {
+                int r = GetIpNetTable(buf, ref tam, false);
+                if (r == 122) continue;      // buffer pequeno
+                if (r == 232) return lista;  // tabela vazia
+                if (r != 0) throw new System.ComponentModel.Win32Exception(r);
+
+                int qtd = Marshal.ReadInt32(buf);
+                IntPtr linha = buf + 4;
+                for (int i = 0; i < qtd; i++, linha += 24)
+                {
+                    // MIB_IPNETROW: index, physAddrLen, physAddr[8], addr, type
+                    int indice = Marshal.ReadInt32(linha);
+                    int lenMac = Math.Min(8, Marshal.ReadInt32(linha + 4));
+                    if (lenMac != 6) continue;
+                    var mac = Ler(linha + 8, 6);
+                    var ip = new IPAddress(Ler(linha + 16, 4));
+                    int tipo = Marshal.ReadInt32(linha + 20);
+                    lista.Add(new EntradaArp(ip, string.Join("-", mac.Select(b => b.ToString("X2"))), tipo, indice));
+                }
+                return lista;
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        return lista;
+    }
 
     // ---------------------------------------------------------------- Cortar conexão / sessão
 
