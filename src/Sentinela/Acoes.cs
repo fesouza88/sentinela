@@ -6,7 +6,7 @@ namespace Sentinela;
 /// <summary>Ações que o usuário pode tomar a partir de um achado.</summary>
 internal static class Acoes
 {
-    private const string NomeTarefa = "Sentinela - monitor de acesso remoto";
+    public const string NomeTarefa = "Sentinela - monitor de acesso remoto";
 
     public static (int Codigo, string Saida) Executar(string exe, params string[] args)
     {

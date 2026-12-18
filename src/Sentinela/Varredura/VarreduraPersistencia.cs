@@ -72,8 +72,9 @@ internal static class VarreduraPersistencia
         foreach (var item in agora.Where(i => !conhecidos.Contains(i)))
         {
             string min = item.ToLowerInvariant();
+            // Nome de processo só conta como executável ("anydesk.exe"), não como palavra solta
             bool ferramenta = Conhecidos.Servicos.Any(s => min.Contains(s.Trecho))
-                              || Conhecidos.Processos.Keys.Any(k => k.Length > 4 && min.Contains(k));
+                              || Conhecidos.Processos.Keys.Any(k => min.Contains(k.ToLowerInvariant() + ".exe"));
             destino.Add(new Achado
             {
                 Gravidade = ferramenta ? Gravidade.Alerta : Gravidade.Atencao,
@@ -176,6 +177,7 @@ internal static class VarreduraPersistencia
                 if (fim <= 1) continue;
                 string nome = l[1..fim];
                 if (nome.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase)) continue; // tarefas do próprio Windows
+                if (nome.TrimStart('\\').Equals(Acoes.NomeTarefa, StringComparison.OrdinalIgnoreCase)) continue; // a do próprio Sentinela
                 lista.Add(nome);
             }
         }
