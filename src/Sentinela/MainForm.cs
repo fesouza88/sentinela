@@ -462,9 +462,7 @@ public sealed class MainForm : Form
                 break;
 
             case Escolha.EncerrarFerramenta when a.Ferramenta is not null:
-                if (MessageBox.Show(this, $"Encerrar todos os processos do {a.Ferramenta} e parar o serviço dele?
-
-" +
+                if (MessageBox.Show(this, $"Encerrar todos os processos do {a.Ferramenta} e parar o serviço dele?\n\n" +
                                           "Quem estiver conectado cai na hora. O serviço pode voltar ao reiniciar o PC; " +
                                           "se você não usa, desinstale-o pelo Painel de Controle.",
                         "Encerrar " + a.Ferramenta, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
