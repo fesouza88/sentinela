@@ -60,7 +60,7 @@ Name: "{autodesktop}\{#Nome}"; Filename: "{app}\{#Exe}"; Tasks: atalho
 ; Tarefa agendada no logon com privilégio máximo: abre na bandeja como administrador, sem pedir confirmação
 Filename: "schtasks.exe"; Parameters: "/Create /F /TN ""{#Tarefa}"" /SC ONLOGON /RL HIGHEST /TR ""\""{app}\{#Exe}\"" --bandeja"""; Flags: runhidden; Tasks: inicializar; StatusMsg: "Configurando a inicialização com o Windows..."
 Filename: "schtasks.exe"; Parameters: "/Delete /F /TN ""{#Tarefa}"""; Flags: runhidden; Tasks: not inicializar
-Filename: "{app}\{#Exe}"; Description: "Abrir o Sentinela agora"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#Exe}"; Description: "Abrir o Sentinela agora"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM {#Exe}"; Flags: runhidden; RunOnceId: "FecharSentinela"
