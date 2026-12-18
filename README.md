@@ -19,6 +19,23 @@ ou tentando acessar o computador remotamente, e avisa na hora.
 
 Gravidade: **ALERTA** (vermelho, sinal forte), **Atenção** (amarelo, revisar), **Info**.
 
+## Bloqueio automático
+
+Ligado por padrão (botão **Bloqueio automático** / tela **Bloqueios...**):
+
+- **5 senhas erradas em 10 min** vindas da internet → IP bloqueado no Firewall do Windows.
+- **Login ou conexão ativa vinda da internet** (RDP, SSH, VNC, WinRM, SMB) → bloqueio na hora,
+  as conexões abertas são derrubadas e a sessão RDP é desconectada (sem logoff).
+- Em seguida abre uma janela: **Manter bloqueado**, **Bloquear para sempre** ou **Permitir este IP**.
+- Bloqueio dura 24 h por padrão (1 h, 7 dias, 30 dias ou permanente). Vencido, sai sozinho do firewall.
+- IPs da **rede local nunca** são bloqueados automaticamente; há também uma lista de IPs sempre permitidos.
+- Regras no firewall ficam com o nome `Sentinela - bloqueio <IP>`.
+
+**AnyDesk e TeamViewer** passam pelo servidor deles, então o firewall não vê o IP de quem entra.
+O Sentinela lê `connection_trace.txt` / `ad_svc.trace` (AnyDesk) e `Connections_incoming.txt`
+(TeamViewer): conexão aceita nos últimos minutos abre a janela **Encerrar agora** ou
+**Fui eu / confio neste ID**; tentativas recusadas aparecem como atenção.
+
 ## Como usar
 
 - **Verificar agora** — varredura completa sob demanda.
