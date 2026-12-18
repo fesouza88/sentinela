@@ -1,0 +1,472 @@
+using System.Text;
+using Sentinela.Varredura;
+
+namespace Sentinela;
+
+public sealed class MainForm : Form
+{
+    private readonly Config _config = Config.Carregar();
+
+    private readonly Label _status = new();
+    private readonly Label _subStatus = new();
+    private readonly Panel _painelStatus = new();
+    private readonly ListView _lista = new();
+    private readonly ToolStripButton _btnVerificar = new("Verificar agora");
+    private readonly ToolStripButton _btnMonitorar = new("Monitorar em segundo plano") { CheckOnClick = true };
+    private readonly ToolStripButton _btnIniciar = new("Iniciar com o Windows") { CheckOnClick = true };
+    private readonly ToolStripButton _btnMostrarInfo = new("Mostrar itens informativos") { CheckOnClick = true, Checked = true };
+    private readonly ToolStripStatusLabel _rodape = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly NotifyIcon _bandeja = new();
+    private readonly System.Windows.Forms.Timer _timer = new();
+
+    private List<Achado> _achados = new();
+    private readonly HashSet<string> _jaAvisados = new();
+    private bool _primeiraVarredura = true;
+    private bool _varrendo;
+    private bool _podeMostrar;
+    private bool _saindo;
+
+    public MainForm(bool iniciarNaBandeja)
+    {
+        _podeMostrar = !iniciarNaBandeja;
+
+        Text = "Sentinela — detector de acesso remoto";
+        Icon = SystemIcons.Shield;
+        Size = new Size(1100, 650);
+        MinimumSize = new Size(800, 450);
+        StartPosition = FormStartPosition.CenterScreen;
+        Font = new Font("Segoe UI", 9.5f);
+
+        MontarTela();
+        MontarBandeja();
+
+        _btnMonitorar.Checked = _config.Monitorar;
+        _btnIniciar.Checked = Acoes.IniciaComWindows();
+
+        _timer.Interval = Math.Max(10, _config.IntervaloSegundos) * 1000;
+        _timer.Tick += async (_, _) => await VerificarAsync(manual: false);
+        _timer.Enabled = _config.Monitorar;
+
+        _ = Handle; // cria a janela mesmo começando escondido na bandeja
+        BeginInvoke(new Action(async () => await VerificarAsync(manual: true)));
+    }
+
+    // ================================================================ Tela
+
+    private void MontarTela()
+    {
+        var barra = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 4, 6, 4) };
+        _btnVerificar.Font = new Font(Font, FontStyle.Bold);
+        _btnVerificar.Click += async (_, _) => await VerificarAsync(manual: true);
+        _btnMonitorar.Click += (_, _) => AlternarMonitoramento(_btnMonitorar.Checked);
+        _btnIniciar.Click += (_, _) => AlternarInicio();
+        _btnMostrarInfo.Click += (_, _) => PreencherLista();
+
+        var btnExportar = new ToolStripButton("Exportar relatório");
+        btnExportar.Click += (_, _) => Exportar();
+
+        var mais = new ToolStripDropDownButton("Mais");
+        mais.DropDownItems.Add("Gerenciar itens confiáveis...", null, (_, _) => GerenciarConfiaveis());
+        mais.DropDownItems.Add("Aceitar serviços/inicialização atuais como normais", null, (_, _) => AceitarLinhaBase());
+        mais.DropDownItems.Add("Abrir histórico de alertas", null, (_, _) => AbrirArquivo(Config.ArquivoHistorico));
+        mais.DropDownItems.Add("Abrir pasta de dados", null, (_, _) => AbrirArquivo(Config.Pasta));
+        mais.DropDownItems.Add(new ToolStripSeparator());
+        mais.DropDownItems.Add("Sair do Sentinela", null, (_, _) => Sair());
+
+        barra.Items.AddRange(new ToolStripItem[]
+        {
+            _btnVerificar, new ToolStripSeparator(), _btnMonitorar, _btnIniciar, new ToolStripSeparator(),
+            _btnMostrarInfo, btnExportar, mais
+        });
+
+        _painelStatus.Dock = DockStyle.Top;
+        _painelStatus.Height = 78;
+        _painelStatus.Padding = new Padding(16, 10, 16, 8);
+
+        _status.Dock = DockStyle.Top;
+        _status.Height = 34;
+        _status.Font = new Font("Segoe UI Semibold", 15f);
+        _status.Text = "Verificando...";
+
+        _subStatus.Dock = DockStyle.Top;
+        _subStatus.Height = 24;
+        _subStatus.Font = new Font("Segoe UI", 9.5f);
+
+        _painelStatus.Controls.Add(_subStatus);
+        _painelStatus.Controls.Add(_status);
+
+        _lista.Dock = DockStyle.Fill;
+        _lista.View = View.Details;
+        _lista.FullRowSelect = true;
+        _lista.MultiSelect = false;
+        _lista.HideSelection = false;
+        _lista.ShowItemToolTips = true;
+        _lista.Columns.Add("Gravidade", 85);
+        _lista.Columns.Add("Quando", 120);
+        _lista.Columns.Add("Tipo", 140);
+        _lista.Columns.Add("O que foi encontrado", 520);
+        _lista.Columns.Add("IP", 130);
+        _lista.DoubleClick += (_, _) => MostrarDetalhe();
+        _lista.ContextMenuStrip = MontarMenuLista();
+        _lista.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) MostrarDetalhe(); };
+
+        var status = new StatusStrip();
+        status.Items.Add(_rodape);
+
+        Controls.Add(_lista);
+        Controls.Add(_painelStatus);
+        Controls.Add(barra);
+        Controls.Add(status);
+    }
+
+    private ContextMenuStrip MontarMenuLista()
+    {
+        var menu = new ContextMenuStrip();
+        var detalhes = menu.Items.Add("Ver detalhes", null, (_, _) => MostrarDetalhe());
+        detalhes.Font = new Font(menu.Font, FontStyle.Bold);
+        menu.Items.Add(new ToolStripSeparator());
+        var encerrar = menu.Items.Add("Encerrar o processo", null, (_, _) => EncerrarSelecionado());
+        var bloquear = menu.Items.Add("Bloquear este IP no Firewall do Windows", null, (_, _) => BloquearSelecionado());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Marcar como confiável (não mostrar mais)", null, (_, _) => ConfiarSelecionado());
+        menu.Items.Add("Copiar", null, (_, _) => { if (Selecionado() is { } a) Clipboard.SetText(a.ToString()); });
+
+        menu.Opening += (_, e) =>
+        {
+            var a = Selecionado();
+            if (a is null) { e.Cancel = true; return; }
+            encerrar.Enabled = a.Pid is > 4;
+            bloquear.Enabled = a.Ip is not null && !Rede.EhRedeInterna(System.Net.IPAddress.Parse(a.Ip));
+        };
+        return menu;
+    }
+
+    private void MontarBandeja()
+    {
+        _bandeja.Icon = SystemIcons.Shield;
+        _bandeja.Text = "Sentinela";
+        _bandeja.Visible = true;
+        _bandeja.DoubleClick += (_, _) => Restaurar();
+        _bandeja.BalloonTipClicked += (_, _) => Restaurar();
+
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Abrir Sentinela", null, (_, _) => Restaurar()).Font = new Font(menu.Font, FontStyle.Bold);
+        menu.Items.Add("Verificar agora", null, async (_, _) => await VerificarAsync(manual: true));
+        var pausar = new ToolStripMenuItem("Monitorar em segundo plano") { CheckOnClick = true };
+        pausar.Click += (_, _) => AlternarMonitoramento(pausar.Checked);
+        menu.Items.Add(pausar);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Sair", null, (_, _) => Sair());
+        menu.Opening += (_, _) => pausar.Checked = _config.Monitorar;
+        _bandeja.ContextMenuStrip = menu;
+    }
+
+    // ================================================================ Varredura
+
+    private async Task VerificarAsync(bool manual)
+    {
+        if (_varrendo) return;
+        _varrendo = true;
+        _btnVerificar.Enabled = false;
+        if (manual) _rodape.Text = "Verificando sessões, conexões, ferramentas remotas e eventos de login...";
+
+        try
+        {
+            var inicio = DateTime.Now;
+            _achados = await Task.Run(() => Varredor.Executar(_config));
+            PreencherLista();
+            AtualizarStatus();
+            Avisar();
+            _rodape.Text = $"Última verificação: {DateTime.Now:HH:mm:ss} ({(DateTime.Now - inicio).TotalSeconds:0.0}s)" +
+                           (_config.Monitorar ? $" — monitorando a cada {_config.IntervaloSegundos}s" : " — monitoramento pausado") +
+                           $" — eventos das últimas {_config.HorasEventos}h";
+        }
+        catch (Exception ex)
+        {
+            _rodape.Text = "Erro na verificação: " + ex.Message;
+        }
+        finally
+        {
+            _varrendo = false;
+            _btnVerificar.Enabled = true;
+        }
+    }
+
+    private void PreencherLista()
+    {
+        _lista.BeginUpdate();
+        _lista.Items.Clear();
+        foreach (var a in _achados)
+        {
+            if (!_btnMostrarInfo.Checked && a.Gravidade == Gravidade.Info) continue;
+            var item = new ListViewItem(new[]
+            {
+                a.GravidadeTexto, a.Horario.ToString("dd/MM HH:mm:ss"), a.Categoria, a.Titulo, a.Ip ?? ""
+            })
+            {
+                Tag = a,
+                ToolTipText = a.Detalhe,
+                BackColor = a.Gravidade switch
+                {
+                    Gravidade.Alerta => Color.FromArgb(255, 221, 221),
+                    Gravidade.Atencao => Color.FromArgb(255, 245, 204),
+                    _ => SystemColors.Window
+                }
+            };
+            if (a.Gravidade == Gravidade.Alerta) item.Font = new Font(_lista.Font, FontStyle.Bold);
+            _lista.Items.Add(item);
+        }
+        _lista.EndUpdate();
+    }
+
+    private void AtualizarStatus()
+    {
+        int alertas = _achados.Count(a => a.Gravidade == Gravidade.Alerta);
+        int atencoes = _achados.Count(a => a.Gravidade == Gravidade.Atencao);
+
+        if (alertas > 0)
+        {
+            _painelStatus.BackColor = Color.FromArgb(198, 40, 40);
+            _status.Text = alertas == 1 ? "1 sinal forte de acesso remoto encontrado" : $"{alertas} sinais fortes de acesso remoto encontrados";
+            _subStatus.Text = "Veja os itens em vermelho. Clique com o botão direito para bloquear o IP ou encerrar o processo.";
+        }
+        else if (atencoes > 0)
+        {
+            _painelStatus.BackColor = Color.FromArgb(230, 145, 0);
+            _status.Text = "Nenhum acesso remoto em andamento, mas há pontos de atenção";
+            _subStatus.Text = $"{atencoes} item(ns) para revisar: portas abertas, ferramentas instaladas ou tentativas de login.";
+        }
+        else
+        {
+            _painelStatus.BackColor = Color.FromArgb(46, 125, 50);
+            _status.Text = "Nenhum sinal de acesso remoto";
+            _subStatus.Text = "Sem sessões remotas, conexões de entrada, ferramentas remotas ativas ou tentativas de login.";
+        }
+        _status.ForeColor = _subStatus.ForeColor = Color.White;
+        _bandeja.Text = alertas > 0 ? $"Sentinela — {alertas} alerta(s)!" : "Sentinela — tudo certo";
+        _bandeja.Icon = alertas > 0 ? SystemIcons.Error : atencoes > 0 ? SystemIcons.Warning : SystemIcons.Shield;
+    }
+
+    /// <summary>Mostra balão e grava no histórico os achados que ainda não tinham sido avisados.</summary>
+    private void Avisar()
+    {
+        var novos = _achados
+            .Where(a => a.Gravidade >= Gravidade.Atencao && !_jaAvisados.Contains(a.ChaveAviso))
+            .ToList();
+        foreach (var a in novos) _jaAvisados.Add(a.ChaveAviso);
+        if (novos.Count == 0) { _primeiraVarredura = false; return; }
+
+        try
+        {
+            File.AppendAllLines(Config.ArquivoHistorico, novos.Select(a => a.ToString()), Encoding.UTF8);
+        }
+        catch { }
+
+        // Na primeira verificação só incomoda com o que é grave; depois, avisa tudo que for novo.
+        var paraBalao = _primeiraVarredura ? novos.Where(a => a.Gravidade == Gravidade.Alerta).ToList() : novos;
+        _primeiraVarredura = false;
+        if (paraBalao.Count == 0) return;
+
+        bool grave = paraBalao.Any(a => a.Gravidade == Gravidade.Alerta);
+        string titulo = grave ? "⚠ Sentinela: possível acesso remoto!" : "Sentinela: algo novo para revisar";
+        string texto = paraBalao.Count == 1
+            ? paraBalao[0].Titulo
+            : string.Join("\n", paraBalao.Take(3).Select(a => "• " + a.Titulo)) +
+              (paraBalao.Count > 3 ? $"\n...e mais {paraBalao.Count - 3}" : "");
+        _bandeja.ShowBalloonTip(10000, titulo, texto, grave ? ToolTipIcon.Error : ToolTipIcon.Warning);
+    }
+
+    // ================================================================ Ações
+
+    private Achado? Selecionado() => _lista.SelectedItems.Count == 1 ? _lista.SelectedItems[0].Tag as Achado : null;
+
+    private void MostrarDetalhe()
+    {
+        if (Selecionado() is not { } a) return;
+        MessageBox.Show(this, $"{a.Titulo}\n\n{a.Detalhe}\n\nIdentificação: {a.Chave}",
+            $"{a.GravidadeTexto} — {a.Categoria}", MessageBoxButtons.OK,
+            a.Gravidade == Gravidade.Alerta ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+    }
+
+    private void EncerrarSelecionado()
+    {
+        if (Selecionado() is not { Pid: int pid } a) return;
+        if (MessageBox.Show(this, $"Encerrar o processo PID {pid}?\n\n{a.Titulo}\n\nIsso derruba a conexão na hora, " +
+                                  "mas o programa pode voltar a abrir sozinho se estiver instalado como serviço.",
+                "Encerrar processo", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+        var erro = Acoes.EncerrarProcesso(pid);
+        if (erro is not null) MessageBox.Show(this, erro, "Não foi possível encerrar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        _ = VerificarAsync(manual: true);
+    }
+
+    private void BloquearSelecionado()
+    {
+        if (Selecionado() is not { Ip: string ip }) return;
+        if (MessageBox.Show(this, $"Criar regra no Firewall do Windows bloqueando todas as conexões de entrada vindas de {ip}?\n\n" +
+                                  "Para desfazer depois: Firewall do Windows > Configurações avançadas > Regras de Entrada > " +
+                                  $"\"Sentinela - bloqueio {ip}\".",
+                "Bloquear IP", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+        var erro = Acoes.BloquearIp(ip);
+        MessageBox.Show(this, erro ?? $"{ip} bloqueado no firewall.", erro is null ? "Pronto" : "Erro",
+            MessageBoxButtons.OK, erro is null ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+    }
+
+    private void ConfiarSelecionado()
+    {
+        if (Selecionado() is not { } a) return;
+        if (!_config.Confiaveis.Contains(a.Chave, StringComparer.OrdinalIgnoreCase))
+            _config.Confiaveis.Add(a.Chave);
+        _config.Salvar();
+        _achados.Remove(a);
+        PreencherLista();
+        AtualizarStatus();
+    }
+
+    private void GerenciarConfiaveis()
+    {
+        using var f = new Form
+        {
+            Text = "Itens confiáveis (ignorados)",
+            Size = new Size(700, 420),
+            StartPosition = FormStartPosition.CenterParent,
+            Font = Font,
+            MinimizeBox = false,
+            MaximizeBox = false
+        };
+        var lb = new ListBox { Dock = DockStyle.Fill, SelectionMode = SelectionMode.MultiExtended, IntegralHeight = false };
+        lb.Items.AddRange(_config.Confiaveis.Cast<object>().ToArray());
+        var rodape = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
+        var fechar = new Button { Text = "Fechar", AutoSize = true, DialogResult = DialogResult.OK };
+        var remover = new Button { Text = "Voltar a vigiar os selecionados", AutoSize = true };
+        remover.Click += (_, _) =>
+        {
+            foreach (var s in lb.SelectedItems.Cast<string>().ToList())
+            {
+                _config.Confiaveis.Remove(s);
+                lb.Items.Remove(s);
+            }
+            _config.Salvar();
+        };
+        rodape.Controls.Add(fechar);
+        rodape.Controls.Add(remover);
+        f.Controls.Add(lb);
+        f.Controls.Add(rodape);
+        f.AcceptButton = fechar;
+        f.ShowDialog(this);
+        _ = VerificarAsync(manual: true);
+    }
+
+    private void AceitarLinhaBase()
+    {
+        if (MessageBox.Show(this, "Considerar todos os serviços, programas de inicialização e tarefas agendadas atuais como normais?\n\n" +
+                                  "Faça isso só se você reconhece os itens novos que aparecem na lista.",
+                "Aceitar estado atual", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        VarreduraPersistencia.RedefinirLinhaBase();
+        _ = VerificarAsync(manual: true);
+    }
+
+    private void Exportar()
+    {
+        using var dlg = new SaveFileDialog
+        {
+            Filter = "Texto (*.txt)|*.txt",
+            FileName = $"Sentinela {Environment.MachineName} {DateTime.Now:yyyy-MM-dd HHmm}.txt"
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("Relatório do Sentinela — detector de acesso remoto");
+        sb.AppendLine($"Computador: {Environment.MachineName}   Usuário: {Environment.UserName}   Data: {DateTime.Now:dd/MM/yyyy HH:mm:ss}");
+        sb.AppendLine($"Resumo: {_status.Text}");
+        sb.AppendLine(new string('=', 90));
+        foreach (var a in _achados) sb.AppendLine(a.ToString()).AppendLine();
+        File.WriteAllText(dlg.FileName, sb.ToString(), Encoding.UTF8);
+        _rodape.Text = "Relatório salvo em " + dlg.FileName;
+    }
+
+    private void AlternarMonitoramento(bool ligar)
+    {
+        _config.Monitorar = ligar;
+        _config.Salvar();
+        _btnMonitorar.Checked = ligar;
+        _timer.Enabled = ligar;
+        _rodape.Text = ligar ? $"Monitorando a cada {_config.IntervaloSegundos}s." : "Monitoramento pausado.";
+    }
+
+    private void AlternarInicio()
+    {
+        var erro = Acoes.DefinirInicioComWindows(_btnIniciar.Checked);
+        if (erro is not null)
+        {
+            MessageBox.Show(this, erro, "Não foi possível alterar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            _btnIniciar.Checked = Acoes.IniciaComWindows();
+        }
+        else if (_btnIniciar.Checked && !_config.Monitorar)
+        {
+            AlternarMonitoramento(true);
+        }
+    }
+
+    private static void AbrirArquivo(string caminho)
+    {
+        try
+        {
+            if (!File.Exists(caminho) && !Directory.Exists(caminho)) File.WriteAllText(caminho, "");
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(caminho) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    // ================================================================ Janela x bandeja
+
+    protected override void SetVisibleCore(bool value)
+    {
+        if (!_podeMostrar)
+        {
+            value = false;
+            if (!IsHandleCreated) CreateHandle();
+        }
+        base.SetVisibleCore(value);
+    }
+
+    private void Restaurar()
+    {
+        _podeMostrar = true;
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_saindo && _config.Monitorar && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            _bandeja.ShowBalloonTip(4000, "Sentinela continua vigiando",
+                "O monitoramento segue ativo aqui na bandeja. Para fechar de vez, clique com o botão direito > Sair.",
+                ToolTipIcon.Info);
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    private void Sair()
+    {
+        _saindo = true;
+        _bandeja.Visible = false;
+        Application.Exit();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _timer.Dispose();
+            _bandeja.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

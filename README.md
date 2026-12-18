@@ -1,0 +1,55 @@
+# Sentinela — detector de acesso remoto
+
+Ferramenta para Windows (C# / .NET 8 WinForms) que verifica se alguém está acessando
+ou tentando acessar o computador remotamente, e avisa na hora.
+
+## O que ele verifica
+
+| Verificação | Como | Exemplo de alerta |
+|---|---|---|
+| **Sessões remotas** | API `WTSEnumerateSessions` | "Alguém está conectado agora por RDP como FELIPE" |
+| **Conexões de entrada** | `GetExtendedTcpTable` (TCP v4/v6 + PID) | "RDP: conexão ativa vinda de 45.x.x.x (internet)" |
+| **Portas abertas** | portas 3389, 22, 5900, 5985, 7070, 21115+... | "Porta 3389 aceitando conexões" |
+| **Ferramentas remotas** | processos e serviços (AnyDesk, TeamViewer, RustDesk, Chrome Remote Desktop, VNC, ScreenConnect, Splashtop, Assistência Rápida...) | "Assistência Rápida em uso: há uma sessão aberta agora" |
+| **Tentativas de login** | Log de Segurança, evento 4625 agrupado por IP | "Possível força bruta: 312 senhas erradas vindas de ..." |
+| **Logins realizados** | eventos 4624 (tipo 10 = RDP, tipo 3 = rede) e 1149 | "Login por Área de Trabalho Remota vindo de ..." |
+| **Configuração** | RDP habilitado, Assistência Remota, sshd, WinRM, Registro Remoto, Telnet | "A Área de Trabalho Remota está habilitada" |
+| **Programa suspeito** | sem assinatura digital, em pasta temporária/AppData/Downloads, conectado à internet | padrão típico de trojan de acesso remoto (RAT) |
+| **Persistência** | serviços, chaves Run, pasta Inicializar e tarefas agendadas comparados com uma linha de base | "Novo serviço instalado: ... (ferramenta de acesso remoto)" |
+
+Gravidade: **ALERTA** (vermelho, sinal forte), **Atenção** (amarelo, revisar), **Info**.
+
+## Como usar
+
+- **Verificar agora** — varredura completa sob demanda.
+- **Monitorar em segundo plano** — repete a cada 30 s; fechar a janela manda para a bandeja
+  (perto do relógio). Balão do Windows avisa cada item novo; tudo vai para `historico.log`.
+- **Iniciar com o Windows** — cria uma tarefa agendada no logon, com privilégio de administrador
+  (abre direto na bandeja, sem pedir confirmação do UAC).
+- Botão direito num item: **Encerrar o processo**, **Bloquear IP no Firewall**,
+  **Marcar como confiável** (ex.: o seu próprio Remoto ou o AnyDesk que você usa).
+- **Mais > Aceitar serviços/inicialização atuais como normais** — refaz a linha de base.
+
+O programa pede **administrador** (necessário para ler o Log de Segurança).
+Dados ficam em `%AppData%\Sentinela` (config, histórico, linha de base).
+
+## Compilar
+
+Pelo GitHub: faça push para `main`. O Actions gera `Sentinela.exe` (exe único, não precisa
+instalar o .NET) em **Actions > última execução > Artifacts**. Com uma tag `v1.0.0`, cria uma Release.
+
+Local (Windows, .NET 8 SDK):
+
+```
+dotnet publish src/Sentinela/Sentinela.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+```
+
+## Limitações
+
+- Detecta, não impede: não substitui antivírus nem firewall.
+- Malware sofisticado (rootkit) pode se esconder das APIs do Windows.
+- Ferramentas como AnyDesk/TeamViewer ficam sempre conectadas ao servidor delas; o Sentinela
+  avisa que estão rodando, mas não consegue distinguir "aguardando" de "alguém controlando"
+  (exceto Assistência Rápida/Remota, que só rodam durante uma sessão).
+- Para ver tentativas de login, a auditoria de logon precisa estar ligada (padrão no Windows 10/11).
+  Para conferir: `auditpol /get /subcategory:"Logon"` (deve mostrar Êxito e Falha).
