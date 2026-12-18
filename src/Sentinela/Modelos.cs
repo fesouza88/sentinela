@@ -85,6 +85,14 @@ public sealed class Config
 
     public List<RoteadorConhecido> Roteadores { get; set; } = new();
 
+    // ---------------------------------------------- Autoproteção e atualização
+    /// <summary>Iniciar com o Windows + reabrir se fechado. Se alguém remover a tarefa, o Sentinela recria.</summary>
+    public bool ProtecaoAtiva { get; set; }
+    /// <summary>Senha (PBKDF2) exigida para desativar a proteção. null = sem senha.</summary>
+    public string? SenhaHash { get; set; }
+    public bool AtualizarAutomaticamente { get; set; }
+    public string? VersaoJaAvisada { get; set; }
+
     // ---------------------------------------------- Telegram
     public bool TelegramAtivo { get; set; }
     public string? TelegramTokenProtegido { get; set; }

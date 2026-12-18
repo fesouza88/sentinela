@@ -33,18 +33,12 @@ internal static class Acoes
         catch { return false; }
     }
 
-    public static string? DefinirInicioComWindows(bool ligar)
-    {
-        try
-        {
-            var r = ligar
-                ? Executar("schtasks.exe", "/Create", "/F", "/TN", NomeTarefa, "/SC", "ONLOGON", "/RL", "HIGHEST",
-                    "/TR", $"\"{Environment.ProcessPath}\" --bandeja")
-                : Executar("schtasks.exe", "/Delete", "/F", "/TN", NomeTarefa);
-            return r.Codigo == 0 ? null : r.Saida;
-        }
-        catch (Exception ex) { return ex.Message; }
-    }
+    /// <summary>Liga/desliga a tarefa que inicia no logon e reabre o Sentinela se for fechado.</summary>
+    public static string? DefinirInicioComWindows(bool ligar) =>
+        ligar ? Guarda.CriarTarefa() : Guarda.RemoverTarefa();
+
+    public static (int Codigo, string Saida) PowerShell(string comando) =>
+        Executar("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", comando);
 
     // ---------------------------------------------------- Firewall
 

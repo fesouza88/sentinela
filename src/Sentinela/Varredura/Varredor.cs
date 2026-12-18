@@ -27,6 +27,8 @@ internal static class Varredor
         Rodar(todos, "configurações do Windows", () => VarreduraConfiguracao.Executar(ctx));
         Rodar(todos, "câmera e microfone", () => VarreduraCameraMicrofone.Executar(ctx));
         Rodar(todos, "ataque homem no meio", () => VarreduraHomemNoMeio.Executar(ctx));
+        Rodar(todos, "portas abertas no roteador", () => VarreduraUpnp.Executar(ctx, varrerRede));
+        Rodar(todos, "autoproteção", () => AutoProtecao(config));
         Rodar(todos, "inicialização e serviços", () => VarreduraPersistencia.Executar(ctx));
 
         var visiveis = todos.Where(a => !config.EhConfiavel(a)).ToList();
@@ -37,6 +39,31 @@ internal static class Varredor
             .OrderByDescending(a => a.Gravidade)
             .ThenByDescending(a => a.Horario)
             .ToList();
+    }
+
+    /// <summary>Se a proteção está ligada e a tarefa sumiu/foi alterada, recria e alerta.</summary>
+    private static IEnumerable<Achado> AutoProtecao(Config cfg)
+    {
+        bool ativa;
+        lock (cfg) ativa = cfg.ProtecaoAtiva;
+        if (!ativa || Guarda.TarefaOk()) return Array.Empty<Achado>();
+
+        string? erro = Guarda.CriarTarefa();
+        return new[]
+        {
+            new Achado
+            {
+                Gravidade = Gravidade.Alerta,
+                Categoria = "Autoproteção",
+                Titulo = erro is null
+                    ? "Alguém removeu ou alterou a inicialização automática do Sentinela — já foi recriada"
+                    : "Alguém removeu a inicialização automática do Sentinela e não consegui recriar",
+                Detalhe = "A tarefa agendada que inicia o Sentinela e o reabre se for fechado foi apagada ou modificada. " +
+                          "Quem invade um PC costuma tentar desligar as proteções primeiro." + (erro is null ? "" : "\nErro: " + erro),
+                Chave = "autoprotecao:tarefa",
+                Versao = DateTime.Now.ToString("yyyyMMddHHmm")
+            }
+        };
     }
 
     private static void Rodar(List<Achado> destino, string nome, Func<IEnumerable<Achado>> varredura)

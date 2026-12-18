@@ -44,7 +44,7 @@ CloseApplications=no
 Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Tasks]
-Name: "inicializar"; Description: "Iniciar com o Windows e monitorar em segundo plano (recomendado)"; GroupDescription: "Proteção:"
+Name: "inicializar"; Description: "Iniciar com o Windows e reabrir sozinho se alguém fechar (recomendado)"; GroupDescription: "Proteção:"
 Name: "atalho"; Description: "Criar atalho na Área de Trabalho"; GroupDescription: "Atalhos:"
 
 [Files]
@@ -57,14 +57,17 @@ Name: "{group}\Desinstalar o {#Nome}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#Nome}"; Filename: "{app}\{#Exe}"; Tasks: atalho
 
 [Run]
-; Tarefa agendada no logon com privilégio máximo: abre na bandeja como administrador, sem pedir confirmação
-Filename: "schtasks.exe"; Parameters: "/Create /F /TN ""{#Tarefa}"" /SC ONLOGON /RL HIGHEST /TR ""\""{app}\{#Exe}\"" --bandeja"""; Flags: runhidden; Tasks: inicializar; StatusMsg: "Configurando a inicialização com o Windows..."
-Filename: "schtasks.exe"; Parameters: "/Delete /F /TN ""{#Tarefa}"""; Flags: runhidden; Tasks: not inicializar
+; O próprio Sentinela cria a tarefa (XML): logon + reabrir a cada minuto, sem limite de 72 h, funciona na bateria
+Filename: "{app}\{#Exe}"; Parameters: "--instalar-tarefa"; Flags: runhidden waituntilterminated runascurrentuser; Tasks: inicializar; StatusMsg: "Configurando a proteção..."
+Filename: "{app}\{#Exe}"; Parameters: "--remover-tarefa"; Flags: runhidden waituntilterminated runascurrentuser; Tasks: not inicializar
 Filename: "{app}\{#Exe}"; Description: "Abrir o Sentinela agora"; Flags: nowait postinstall skipifsilent runascurrentuser
+; Atualização automática (modo silencioso): reabre na bandeja
+Filename: "{app}\{#Exe}"; Parameters: "--bandeja"; Flags: nowait runascurrentuser; Check: WizardSilent
 
 [UninstallRun]
-Filename: "taskkill.exe"; Parameters: "/F /IM {#Exe}"; Flags: runhidden; RunOnceId: "FecharSentinela"
+; Primeiro remove a tarefa (senão ela reabre o Sentinela), depois fecha o programa
 Filename: "schtasks.exe"; Parameters: "/Delete /F /TN ""{#Tarefa}"""; Flags: runhidden; RunOnceId: "RemoverTarefa"
+Filename: "taskkill.exe"; Parameters: "/F /IM {#Exe}"; Flags: runhidden; RunOnceId: "FecharSentinela"
 
 [Code]
 // Fecha o Sentinela aberto antes de instalar/atualizar (ele fica na bandeja)
@@ -72,6 +75,8 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Codigo: Integer;
 begin
+  // Pausa a tarefa de proteção (ela reabriria o Sentinela no meio da cópia dos arquivos)
+  Exec('schtasks.exe', '/Change /TN "{#Tarefa}" /DISABLE', '', SW_HIDE, ewWaitUntilTerminated, Codigo);
   Exec('taskkill.exe', '/F /IM {#Exe}', '', SW_HIDE, ewWaitUntilTerminated, Codigo);
   Sleep(500);
   Result := '';

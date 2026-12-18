@@ -21,6 +21,14 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _timer = new();
 
     private readonly AbaDispositivos _abaDispositivos;
+    private readonly AbaBlindagem _abaBlindagem;
+    private readonly DateTime _inicio = DateTime.Now;
+    private Achado? _achadoEncerramento;
+    private DateTime _senhaLiberadaAte = DateTime.MinValue;
+    private Atualizador.Novidade? _novidade;
+    private bool _atualizando;
+    private readonly ToolStripStatusLabel _lblAtualizacao = new() { IsLink = true, Visible = false, ForeColor = Color.DarkGreen };
+    private readonly System.Windows.Forms.Timer _timerAtualizacao = new() { Interval = 60_000 };
     private TelegramBot? _telegram;
     private readonly Dictionary<string, (Pedido Pedido, long? Mensagem)> _pedidosTelegram = new();
     private readonly Dictionary<Pedido, string> _idTelegram = new();
@@ -39,20 +47,55 @@ public sealed class MainForm : Form
     {
         _podeMostrar = !iniciarNaBandeja;
 
-        Text = "Sentinela — detector de acesso remoto";
+        Text = $"Sentinela {Atualizador.Atual} — detector de acesso remoto";
         Icon = Icones.Principal;
         Size = new Size(1100, 650);
         MinimumSize = new Size(800, 450);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 9.5f);
 
+        _abaBlindagem = new AbaBlindagem(_config);
         _abaDispositivos = new AbaDispositivos(_config, () => VerificarAsync(manual: true, varrerRede: true));
         MontarTela();
         MontarBandeja();
 
         _btnMonitorar.Checked = _config.Monitorar;
         _btnIniciar.Checked = Acoes.IniciaComWindows();
+        if (_btnIniciar.Checked)
+        {
+            // Versões antigas criavam a tarefa sem "reabrir se fechado" (e com limite de 72 h): atualiza em silêncio
+            if (!Guarda.TarefaOk()) Guarda.CriarTarefa();
+            lock (_config) { _config.ProtecaoAtiva = true; _config.Salvar(); }
+        }
+        _btnIniciar.ToolTipText = "Inicia com o Windows e reabre o Sentinela em até 1 minuto se alguém fechá-lo";
         _btnBloqueioAuto.Checked = _config.BloqueioAutomatico;
+
+        if (Guarda.EncerramentoAnormal() is { } anormal)
+        {
+            _achadoEncerramento = new Achado
+            {
+                Horario = anormal.UltimoSinal,
+                Gravidade = anormal.ForaDoBoot ? Gravidade.Info : Gravidade.Alerta,
+                Categoria = "Autoproteção",
+                Titulo = anormal.ForaDoBoot
+                    ? $"O Sentinela parou junto com o PC (desligamento ou queda de energia) por volta de {anormal.UltimoSinal:dd/MM HH:mm}"
+                    : $"O Sentinela foi encerrado à força por volta de {anormal.UltimoSinal:dd/MM HH:mm} e foi reaberto",
+                Detalhe = anormal.ForaDoBoot
+                    ? "Não é sinal de ataque: o PC foi desligado ou reiniciado sem fechar o Sentinela normalmente."
+                    : $"Último sinal de vida: {anormal.UltimoSinal:dd/MM/yyyy HH:mm:ss}. Reaberto: {DateTime.Now:dd/MM/yyyy HH:mm:ss}.\n" +
+                      "Alguém (ou algum programa) matou o processo do Sentinela pelo Gerenciador de Tarefas ou por comando. " +
+                      "Quem invade um PC costuma tentar desligar as proteções primeiro.",
+                Chave = $"autoprotecao:encerrado:{anormal.UltimoSinal:yyyyMMddHHmmss}"
+            };
+        }
+        Guarda.SinalDeVida(_inicio);
+
+        _timerAtualizacao.Tick += async (_, _) =>
+        {
+            _timerAtualizacao.Interval = 6 * 60 * 60_000; // depois da 1ª, a cada 6 horas
+            await VerificarAtualizacaoAsync(manual: false);
+        };
+        _timerAtualizacao.Start();
 
         _timer.Interval = Math.Max(10, _config.IntervaloSegundos) * 1000;
         _timer.Tick += async (_, _) => await VerificarAsync(manual: false);
@@ -70,11 +113,20 @@ public sealed class MainForm : Form
         var barra = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 4, 6, 4) };
         _btnVerificar.Font = new Font(Font, FontStyle.Bold);
         _btnVerificar.Click += async (_, _) => await VerificarAsync(manual: true);
-        _btnMonitorar.Click += (_, _) => AlternarMonitoramento(_btnMonitorar.Checked);
+        _btnMonitorar.Click += (_, _) =>
+        {
+            if (!_btnMonitorar.Checked && !ExigirSenha("pausar o monitoramento")) { _btnMonitorar.Checked = true; return; }
+            AlternarMonitoramento(_btnMonitorar.Checked);
+        };
         _btnIniciar.Click += (_, _) => AlternarInicio();
         _btnMostrarInfo.Click += (_, _) => PreencherLista();
         _btnBloqueioAuto.Click += (_, _) =>
         {
+            if (!_btnBloqueioAuto.Checked && !ExigirSenha("desligar o bloqueio automático"))
+            {
+                _btnBloqueioAuto.Checked = true;
+                return;
+            }
             lock (_config) { _config.BloqueioAutomatico = _btnBloqueioAuto.Checked; _config.Salvar(); }
             _rodape.Text = _btnBloqueioAuto.Checked
                 ? "Bloqueio automático ligado: IPs atacando serão bloqueados e você decide depois."
@@ -84,6 +136,7 @@ public sealed class MainForm : Form
         btnCelular.ToolTipText = "Receber alertas e decidir pelo celular (Telegram)";
         btnCelular.Click += (_, _) =>
         {
+            if (!ExigirSenha("alterar os alertas do celular")) return;
             using (var f = new TelegramForm(_config))
                 if (f.ShowDialog(this) == DialogResult.OK) IniciarTelegram();
         };
@@ -98,6 +151,12 @@ public sealed class MainForm : Form
         mais.DropDownItems.Add("Aceitar serviços/inicialização atuais como normais", null, (_, _) => AceitarLinhaBase());
         mais.DropDownItems.Add("Abrir histórico de alertas", null, (_, _) => AbrirArquivo(Config.ArquivoHistorico));
         mais.DropDownItems.Add("Abrir pasta de dados", null, (_, _) => AbrirArquivo(Config.Pasta));
+        mais.DropDownItems.Add(new ToolStripSeparator());
+        mais.DropDownItems.Add("Senha de proteção...", null, (_, _) => DefinirSenha());
+        mais.DropDownItems.Add("Verificar atualizações agora", null, async (_, _) => await VerificarAtualizacaoAsync(manual: true));
+        var autoAtualizar = new ToolStripMenuItem("Instalar atualizações automaticamente") { CheckOnClick = true, Checked = _config.AtualizarAutomaticamente };
+        autoAtualizar.Click += (_, _) => { lock (_config) { _config.AtualizarAutomaticamente = autoAtualizar.Checked; _config.Salvar(); } };
+        mais.DropDownItems.Add(autoAtualizar);
         mais.DropDownItems.Add(new ToolStripSeparator());
         mais.DropDownItems.Add("Sair do Sentinela", null, (_, _) => Sair());
 
@@ -140,14 +199,19 @@ public sealed class MainForm : Form
 
         var status = new StatusStrip();
         status.Items.Add(_rodape);
+        _lblAtualizacao.Click += async (_, _) => await AtualizarAgoraAsync(confirmar: true);
+        status.Items.Add(_lblAtualizacao);
 
         var abas = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
         var abaAlertas = new TabPage("Alertas");
         abaAlertas.Controls.Add(_lista);
         var abaRede = new TabPage("Dispositivos na rede");
         abaRede.Controls.Add(_abaDispositivos);
+        var abaBlind = new TabPage("Blindagem");
+        abaBlind.Controls.Add(_abaBlindagem);
         abas.TabPages.Add(abaAlertas);
         abas.TabPages.Add(abaRede);
+        abas.TabPages.Add(abaBlind);
 
         Controls.Add(abas);
         Controls.Add(_painelStatus);
@@ -229,6 +293,13 @@ public sealed class MainForm : Form
                 return (l, p);
             });
             _achados = lista;
+            if (_achadoEncerramento is not null)
+            {
+                bool confiavel;
+                lock (_config) confiavel = _config.EhConfiavel(_achadoEncerramento);
+                if (!confiavel) _achados.Insert(0, _achadoEncerramento);
+            }
+            Guarda.SinalDeVida(_inicio);
             PreencherLista();
             _abaDispositivos.Recarregar();
             AtualizarStatus();
@@ -405,6 +476,7 @@ public sealed class MainForm : Form
 
     private void AbrirBloqueios()
     {
+        if (!ExigirSenha("mexer nos bloqueios")) return;
         using (var f = new BloqueiosForm(_config)) f.ShowDialog(this);
         lock (_config) _btnBloqueioAuto.Checked = _config.BloqueioAutomatico;
         PreencherLista();
@@ -445,9 +517,13 @@ public sealed class MainForm : Form
         f.FormClosed += (_, _) =>
         {
             _decisaoAberta = null;
-            if (!f.DecididoRemotamente && f.Escolha != Escolha.Depois)
-                FinalizarTelegram(pedido, "✅ Decidido no PC: " + TextoEscolha(f.Escolha));
-            AplicarEscolha(f.Escolha, pedido, confirmar: !f.DecididoRemotamente);
+            var escolha = f.Escolha;
+            if (!f.DecididoRemotamente && escolha is Escolha.Permitir or Escolha.LiberarDispositivo or Escolha.ConfiarId
+                && !ExigirSenha("liberar esse acesso"))
+                escolha = pedido.Tipo == TipoPedido.AcessoPorFerramenta ? Escolha.Depois : Escolha.ManterBloqueado;
+            if (!f.DecididoRemotamente && escolha != Escolha.Depois)
+                FinalizarTelegram(pedido, "✅ Decidido no PC: " + TextoEscolha(escolha));
+            AplicarEscolha(escolha, pedido, confirmar: !f.DecididoRemotamente);
             f.Dispose();
             BeginInvoke(new Action(ProximaDecisao));
         };
@@ -539,6 +615,7 @@ public sealed class MainForm : Form
 
     private void ConfiarSelecionado()
     {
+        if (!ExigirSenha("marcar como confiável")) return;
         if (Selecionado() is not { } a) return;
         if (a.Chave.StartsWith("mitm:roteador:"))
         {
@@ -577,6 +654,7 @@ public sealed class MainForm : Form
 
     private void GerenciarConfiaveis()
     {
+        if (!ExigirSenha("mexer nos itens confiáveis")) return;
         using var f = new Form
         {
             Text = "Itens confiáveis (ignorados)",
@@ -648,12 +726,17 @@ public sealed class MainForm : Form
 
     private void AlternarInicio()
     {
+        if (!_btnIniciar.Checked && !ExigirSenha("desligar a inicialização automática e a autoproteção"))
+        {
+            _btnIniciar.Checked = true;
+            return;
+        }
+        lock (_config) { _config.ProtecaoAtiva = _btnIniciar.Checked; _config.Salvar(); }
         var erro = Acoes.DefinirInicioComWindows(_btnIniciar.Checked);
         if (erro is not null)
         {
             MessageBox.Show(this, erro, "Não foi possível alterar", MessageBoxButtons.OK, MessageBoxIcon.Error);
             _btnIniciar.Checked = Acoes.IniciaComWindows();
-        _btnBloqueioAuto.Checked = _config.BloqueioAutomatico;
         }
         else if (_btnIniciar.Checked && !_config.Monitorar)
         {
@@ -853,6 +936,12 @@ public sealed class MainForm : Form
                 await bot.EnviarAsync(ResumoTelegram());
                 break;
 
+            case "/atualizar":
+                await VerificarAtualizacaoAsync(manual: false);
+                if (_novidade is null) await bot.EnviarAsync($"✅ Já está na versão mais recente ({Atualizador.Atual}).");
+                else await AtualizarAgoraAsync(confirmar: false);
+                break;
+
             case "/bloqueios":
                 string lista;
                 lock (_config)
@@ -867,7 +956,7 @@ public sealed class MainForm : Form
 
             default:
                 await bot.EnviarAsync("🐕 <b>Sentinela</b> — " + TelegramBot.Html(Environment.MachineName) + "\n\n" +
-                                      "/status — situação agora\n/verificar — fazer uma verificação\n/bloqueios — IPs e dispositivos bloqueados");
+                                      "/status — situação agora\n/verificar — fazer uma verificação\n/bloqueios — IPs e dispositivos bloqueados\n/atualizar — instalar a versão mais nova");
                 break;
         }
     }
@@ -885,6 +974,146 @@ public sealed class MainForm : Form
         foreach (var a in alertas.Concat(atencoes).Take(8))
             sb.Append($"\n{Emoji(a)} {TelegramBot.Html(a.Titulo)}");
         return sb.ToString();
+    }
+
+    // ================================================================ Senha de proteção
+
+    /// <summary>Pede a senha (se houver) antes de desativar proteções. Vale por 5 minutos.</summary>
+    private bool ExigirSenha(string acao)
+    {
+        string? hash;
+        lock (_config) hash = _config.SenhaHash;
+        if (hash is null || DateTime.Now < _senhaLiberadaAte) return true;
+
+        string? digitada = PedirTexto("Senha do Sentinela", $"Digite a senha de proteção para {acao}:", senha: true);
+        if (digitada is null) return false;
+        if (Guarda.Conferir(digitada, hash))
+        {
+            _senhaLiberadaAte = DateTime.Now.AddMinutes(5);
+            return true;
+        }
+
+        MessageBox.Show(this, "Senha incorreta.", "Sentinela", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        var bot = _telegram;
+        if (bot is not null)
+            _ = Task.Run(() => bot.EnviarAsync($"🔐 <b>Senha errada no Sentinela</b> — {TelegramBot.Html(Environment.MachineName)}\n" +
+                                               $"Alguém tentou {TelegramBot.Html(acao)} às {DateTime.Now:HH:mm}."));
+        try { File.AppendAllText(Config.ArquivoHistorico, $"[{DateTime.Now:dd/MM/yyyy HH:mm:ss}] Senha errada ao tentar {acao}{Environment.NewLine}"); } catch { }
+        return false;
+    }
+
+    private void DefinirSenha()
+    {
+        if (!ExigirSenha("alterar a senha")) return;
+        string? nova = PedirTexto("Senha de proteção",
+            "Nova senha para encerrar o Sentinela, pausar o monitoramento, liberar acessos e mudar configurações.\n" +
+            "Deixe em branco para remover a senha.", senha: true);
+        if (nova is null) return;
+        if (nova.Length > 0)
+        {
+            string? conf = PedirTexto("Senha de proteção", "Digite a senha de novo para confirmar:", senha: true);
+            if (conf != nova) { MessageBox.Show(this, "As senhas não conferem.", "Sentinela"); return; }
+        }
+        lock (_config)
+        {
+            _config.SenhaHash = nova.Length == 0 ? null : Guarda.GerarHash(nova);
+            _config.Salvar();
+        }
+        MessageBox.Show(this, nova.Length == 0 ? "Senha removida." : "Senha definida. Não esqueça: sem ela não dá para desligar o Sentinela pela janela.",
+            "Sentinela", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private string? PedirTexto(string titulo, string pergunta, bool senha)
+    {
+        using var f = new Form
+        {
+            Text = titulo, Icon = Icones.Principal, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterScreen,
+            ClientSize = new Size(420, 150), Font = Font, TopMost = true, ShowInTaskbar = true
+        };
+        var lbl = new Label { Text = pergunta, Left = 14, Top = 12, Width = 392, Height = 50 };
+        var txt = new TextBox { Left = 14, Top = 68, Width = 392, UseSystemPasswordChar = senha };
+        var ok = new Button { Text = "OK", Left = 236, Top = 106, Width = 82, DialogResult = DialogResult.OK };
+        var cancelar = new Button { Text = "Cancelar", Left = 324, Top = 106, Width = 82, DialogResult = DialogResult.Cancel };
+        f.Controls.AddRange(new Control[] { lbl, txt, ok, cancelar });
+        f.AcceptButton = ok;
+        f.CancelButton = cancelar;
+        return f.ShowDialog(Visible ? this : null) == DialogResult.OK ? txt.Text : null;
+    }
+
+    // ================================================================ Atualização
+
+    private async Task VerificarAtualizacaoAsync(bool manual)
+    {
+        try
+        {
+            _novidade = await Atualizador.VerificarAsync();
+        }
+        catch (Exception ex)
+        {
+            if (manual) MessageBox.Show(this, "Não foi possível verificar atualizações: " + ex.Message, "Sentinela",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (_novidade is null)
+        {
+            _lblAtualizacao.Visible = false;
+            if (manual) MessageBox.Show(this, $"Você já está na versão mais recente ({Atualizador.Atual}).", "Sentinela",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        _lblAtualizacao.Text = $"⬆ Atualizar para {_novidade.Versao}";
+        _lblAtualizacao.Visible = true;
+
+        bool auto;
+        string? avisada;
+        lock (_config) { auto = _config.AtualizarAutomaticamente; avisada = _config.VersaoJaAvisada; }
+
+        if (avisada != _novidade.Versao.ToString())
+        {
+            lock (_config) { _config.VersaoJaAvisada = _novidade.Versao.ToString(); _config.Salvar(); }
+            if (!auto)
+            {
+                _bandeja.ShowBalloonTip(8000, "Nova versão do Sentinela", $"A versão {_novidade.Versao} está disponível. Clique para abrir.", ToolTipIcon.Info);
+                var bot = _telegram;
+                if (bot is not null)
+                    _ = Task.Run(() => bot.EnviarAsync($"⬆️ <b>Sentinela {_novidade.Versao}</b> disponível em {TelegramBot.Html(Environment.MachineName)} " +
+                                                       $"(atual: {Atualizador.Atual}).\nMande /atualizar para instalar."));
+            }
+        }
+
+        if (manual) await AtualizarAgoraAsync(confirmar: true);
+        else if (auto) await AtualizarAgoraAsync(confirmar: false);
+    }
+
+    private async Task AtualizarAgoraAsync(bool confirmar)
+    {
+        var n = _novidade;
+        if (n is null || _atualizando) return;
+        if (confirmar && MessageBox.Show(this, $"Instalar o Sentinela {n.Versao} agora? (atual: {Atualizador.Atual})\n\n" +
+                                               "O Sentinela fecha por alguns segundos, atualiza e reabre sozinho. Suas configurações são mantidas.",
+                "Atualizar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+        _atualizando = true;
+        try
+        {
+            var progresso = new Progress<int>(p => _rodape.Text = $"Baixando a versão {n.Versao}... {p}%");
+            string instalador = await Atualizador.BaixarAsync(n, progresso);
+            var bot = _telegram;
+            if (bot is not null)
+                await bot.EnviarAsync($"⬆️ Atualizando o Sentinela para {n.Versao} em {TelegramBot.Html(Environment.MachineName)}. Volta em instantes.");
+            try { File.AppendAllText(Config.ArquivoHistorico, $"[{DateTime.Now:dd/MM/yyyy HH:mm:ss}] Atualizando para {n.Versao}{Environment.NewLine}"); } catch { }
+            Atualizador.Instalar(instalador);
+            Sair();
+        }
+        catch (Exception ex)
+        {
+            _atualizando = false;
+            _rodape.Text = "Falha na atualização: " + ex.Message;
+            if (confirmar) MessageBox.Show(this, ex.Message, "Não foi possível atualizar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     // ================================================================ Roteador (homem no meio)
@@ -923,6 +1152,7 @@ public sealed class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (e.CloseReason == CloseReason.WindowsShutDown) Guarda.EncerramentoLimpo();
         if (!_saindo && _config.Monitorar && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
@@ -937,7 +1167,9 @@ public sealed class MainForm : Form
 
     private void Sair()
     {
-        if (_telegram is not null)
+        if (!_atualizando && !ExigirSenha("encerrar o Sentinela")) return;
+        Guarda.EncerramentoLimpo();
+        if (_telegram is not null && !_atualizando)
         {
             try
             {
@@ -946,8 +1178,8 @@ public sealed class MainForm : Form
                     .Wait(TimeSpan.FromSeconds(4));
             }
             catch { }
-            _telegram.Dispose();
         }
+        _telegram?.Dispose();
         _saindo = true;
         _bandeja.Visible = false;
         Application.Exit();

@@ -58,6 +58,29 @@ Memoriza o MAC do roteador. Se mudar, **alerta**; se o novo MAC pertencer a outr
 impostor. Ações: **Fixar o MAC original do roteador neste PC** (entrada ARP estática até reiniciar) ou
 **Marcar como confiável** para aceitar um roteador novo.
 
+## Autoproteção
+
+- **Iniciar com o Windows** cria uma tarefa agendada (XML) que inicia no logon e **reabre o Sentinela em até 1 minuto**
+  se alguém fechá-lo. Sem limite de 72 h e funciona na bateria.
+- Se o processo for morto, ao reabrir aparece **"O Sentinela foi encerrado à força"** (e vai para o celular).
+  Se foi desligamento/queda de energia, aparece só como informação.
+- Se a tarefa for apagada ou alterada, o Sentinela recria e alerta.
+- **Senha de proteção** (Mais > Senha de proteção): exigida para sair, pausar, desligar bloqueio/inicialização,
+  liberar acessos, marcar confiável e mudar configurações. Senha errada avisa no celular.
+
+## Blindagem
+
+- **Portas abertas no roteador (UPnP)**: lista o que programas abriram para a internet (SSDP + SOAP),
+  com risco por porta, e permite **fechar no roteador**. Porta de acesso remoto deste PC exposta = alerta.
+- **Blindar o Windows**: RDP, NLA, Assistência Remota, Registro Remoto, WinRM, SSH, Telnet, SMBv1,
+  bloqueio de conta após 5 senhas erradas, Firewall, conta Convidado. Marque e clique em **Corrigir** (cada item diz como desfazer).
+
+## Atualização
+
+Verifica a Release mais recente ao abrir e a cada 6 h. Mostra **⬆ Atualizar para x.y.z** na barra de status, avisa no
+celular (`/atualizar` instala). Opção **Instalar atualizações automaticamente**. O instalador roda em modo silencioso
+e reabre o Sentinela. (Requer que as Releases fiquem num repositório público — ver `Atualizador.Repositorio`.)
+
 ## Dispositivos na rede
 
 Aba que lista os aparelhos da rede local (tabela ARP + varredura por ping da sub-rede + nome por DNS reverso),
