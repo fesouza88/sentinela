@@ -3,7 +3,6 @@ name: Compilar Sentinela
 on:
   push:
     branches: [ main ]
-    tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
 
@@ -13,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      VERSAO: 1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,22 +27,30 @@ jobs:
           --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:EnableCompressionInSingleFile=true
+          -p:Version=${{ env.VERSAO }}
           -o publish
+
+      - name: Instalar Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Gerar instalador
+        working-directory: instalador
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DVersao=${{ env.VERSAO }} /DPasta=..\publish Sentinela.iss'
 
       - uses: actions/upload-artifact@v4
         continue-on-error: true   # cota de artifacts cheia não derruba a build
         with:
+          name: Sentinela-Instalador
+          path: saida/*.exe
           retention-days: 3
-          name: Sentinela-win-x64
-          path: publish/Sentinela.exe
 
-      - name: Criar release com o .exe
+      - name: Criar release com o instalador
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Sentinela 1.0.${{ github.run_number }}
+          tag_name: v${{ env.VERSAO }}
+          name: Sentinela ${{ env.VERSAO }}
           target_commitish: ${{ github.sha }}
           make_latest: true
-          files: publish/Sentinela.exe
+          files: saida/Sentinela-Instalador-${{ env.VERSAO }}.exe

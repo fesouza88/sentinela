@@ -64,10 +64,18 @@ com fabricante pelo MAC (base IEEE OUI embutida, via pacote npm `oui-data`).
 O programa pede **administrador** (necessário para ler o Log de Segurança).
 Dados ficam em `%AppData%\Sentinela` (config, histórico, linha de base).
 
+## Instalar
+
+Baixe `Sentinela-Instalador-<versão>.exe` em **Releases** e execute. O instalador:
+- instala em `Arquivos de Programas\Sentinela` com atalho no Menu Iniciar (e, se quiser, na Área de Trabalho);
+- opção **Iniciar com o Windows e monitorar em segundo plano** (tarefa agendada com privilégio de administrador);
+- atualiza por cima de uma versão anterior (fecha o Sentinela aberto);
+- na desinstalação, pergunta se remove as regras de firewall criadas pelo Sentinela.
+
 ## Compilar
 
-Pelo GitHub: faça push para `main`. O Actions gera `Sentinela.exe` (exe único, não precisa
-instalar o .NET) em **Actions > última execução > Artifacts**. Com uma tag `v1.0.0`, cria uma Release.
+Pelo GitHub: cada push na `main` gera o instalador (Inno Setup, script em `instalador/Sentinela.iss`)
+e publica uma Release `v1.0.<n>`.
 
 Local (Windows, .NET 8 SDK):
 
