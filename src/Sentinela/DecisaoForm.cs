@@ -24,7 +24,7 @@ public sealed class DecisaoForm : Form
     {
         var a = pedido.Achado;
         Text = "Sentinela";
-        Icon = SystemIcons.Shield;
+        Icon = Icones.Principal;
         Font = new Font("Segoe UI", 10f);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;

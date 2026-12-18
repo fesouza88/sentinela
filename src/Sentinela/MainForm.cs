@@ -37,7 +37,7 @@ public sealed class MainForm : Form
         _podeMostrar = !iniciarNaBandeja;
 
         Text = "Sentinela — detector de acesso remoto";
-        Icon = SystemIcons.Shield;
+        Icon = Icones.Principal;
         Size = new Size(1100, 650);
         MinimumSize = new Size(800, 450);
         StartPosition = FormStartPosition.CenterScreen;
@@ -177,7 +177,7 @@ public sealed class MainForm : Form
 
     private void MontarBandeja()
     {
-        _bandeja.Icon = SystemIcons.Shield;
+        _bandeja.Icon = Icones.Principal;
         _bandeja.Text = "Sentinela";
         _bandeja.Visible = true;
         _bandeja.DoubleClick += (_, _) => Restaurar();
@@ -294,7 +294,7 @@ public sealed class MainForm : Form
         }
         _status.ForeColor = _subStatus.ForeColor = Color.White;
         _bandeja.Text = alertas > 0 ? $"Sentinela — {alertas} alerta(s)!" : "Sentinela — tudo certo";
-        _bandeja.Icon = alertas > 0 ? SystemIcons.Error : atencoes > 0 ? SystemIcons.Warning : SystemIcons.Shield;
+        _bandeja.Icon = alertas > 0 ? Icones.Alerta : atencoes > 0 ? Icones.Atencao : Icones.TudoCerto;
     }
 
     /// <summary>Mostra balão e grava no histórico os achados que ainda não tinham sido avisados.</summary>

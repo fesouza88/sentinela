@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Recursos\sentinela-vermelho.ico</ApplicationIcon>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>Sentinela</AssemblyName>
     <RootNamespace>Sentinela</RootNamespace>
@@ -19,6 +20,10 @@
   <ItemGroup>
     <!-- Base de fabricantes por MAC (IEEE OUI, via pacote npm oui-data) -->
     <EmbeddedResource Include="Recursos\oui.txt.gz" LogicalName="Sentinela.oui.txt.gz" />
+    <!-- Ícone do cão de guarda: a cor do escudo indica o status na bandeja -->
+    <EmbeddedResource Include="Recursos\sentinela-vermelho.ico" LogicalName="Sentinela.icone.vermelho" />
+    <EmbeddedResource Include="Recursos\sentinela-laranja.ico" LogicalName="Sentinela.icone.laranja" />
+    <EmbeddedResource Include="Recursos\sentinela-verde.ico" LogicalName="Sentinela.icone.verde" />
   </ItemGroup>
 
   <ItemGroup>

@@ -13,7 +13,7 @@ public sealed class BloqueiosForm : Form
     {
         _cfg = cfg;
         Text = "Bloqueios — Sentinela";
-        Icon = SystemIcons.Shield;
+        Icon = Icones.Principal;
         Font = new Font("Segoe UI", 9.5f);
         Size = new Size(900, 600);
         MinimumSize = new Size(700, 480);
