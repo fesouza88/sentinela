@@ -30,7 +30,9 @@ jobs:
           -o publish
 
       - uses: actions/upload-artifact@v4
+        continue-on-error: true   # cota de artifacts cheia não derruba a build
         with:
+          retention-days: 3
           name: Sentinela-win-x64
           path: publish/Sentinela.exe
 
