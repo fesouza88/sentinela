@@ -44,7 +44,8 @@ internal static class VarreduraFerramentas
                           $"Caminho: {caminho ?? "?"}\n{conexoes}",
                 Chave = $"ferramenta:{ferramenta}",
                 Versao = sessao ? "sessao" : "",
-                Pid = pids.First()
+                Pid = pids.First(),
+                Ferramenta = ferramenta
             });
         }
 
@@ -74,7 +75,8 @@ internal static class VarreduraFerramentas
                         : $"{achou.Ferramenta} está instalado como serviço (parado)",
                     Detalhe = $"Serviço: {svc.DisplayName} ({svc.ServiceName})\n" +
                               "Se você não instalou essa ferramenta, desinstale-a pelo Painel de Controle.",
-                    Chave = $"servico-ferramenta:{svc.ServiceName}"
+                    Chave = $"servico-ferramenta:{svc.ServiceName}",
+                    Ferramenta = rodando ? achou.Ferramenta : null
                 });
             }
         }

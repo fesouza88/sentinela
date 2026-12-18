@@ -17,6 +17,8 @@ internal static class VarreduraSessoes
                              $"IP de origem: {origem}\nSessão nº {s.Id} ({s.Estacao}), estado: {s.Estado}";
 
             bool ativa = s.Estado is "Ativa" or "Conectada" or "Espelhada";
+            bool deFora = System.Net.IPAddress.TryParse(s.Endereco, out var ipSessao)
+                          && !Rede.EhLocal(ipSessao) && !Rede.EhRedeInterna(ipSessao);
             yield return new Achado
             {
                 Gravidade = ativa ? Gravidade.Alerta : Gravidade.Atencao,
@@ -27,7 +29,9 @@ internal static class VarreduraSessoes
                 Detalhe = detalhe,
                 Chave = $"sessao:{s.Usuario}:{s.Endereco}",
                 Versao = s.Estado,
-                Ip = string.IsNullOrEmpty(s.Endereco) ? null : s.Endereco
+                Ip = string.IsNullOrEmpty(s.Endereco) ? null : s.Endereco,
+                SessaoId = s.Id,
+                BloquearAuto = ativa && deFora
             };
         }
     }

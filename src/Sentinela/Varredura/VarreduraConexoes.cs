@@ -50,7 +50,8 @@ internal static class VarreduraConexoes
                           $"Conexões simultâneas: {g.Count()}",
                 Chave = $"entrada:{c.PortaLocal}:{ip}",
                 Pid = c.Pid,
-                Ip = ip.ToString()
+                Ip = ip.ToString(),
+                BloquearAuto = !interna
             };
         }
 

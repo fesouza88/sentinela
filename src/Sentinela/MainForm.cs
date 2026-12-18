@@ -14,6 +14,7 @@ public sealed class MainForm : Form
     private readonly ToolStripButton _btnVerificar = new("Verificar agora");
     private readonly ToolStripButton _btnMonitorar = new("Monitorar em segundo plano") { CheckOnClick = true };
     private readonly ToolStripButton _btnIniciar = new("Iniciar com o Windows") { CheckOnClick = true };
+    private readonly ToolStripButton _btnBloqueioAuto = new("Bloqueio automático") { CheckOnClick = true };
     private readonly ToolStripButton _btnMostrarInfo = new("Mostrar itens informativos") { CheckOnClick = true, Checked = true };
     private readonly ToolStripStatusLabel _rodape = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly NotifyIcon _bandeja = new();
@@ -21,6 +22,9 @@ public sealed class MainForm : Form
 
     private List<Achado> _achados = new();
     private readonly HashSet<string> _jaAvisados = new();
+    private readonly HashSet<string> _jaPerguntados = new();
+    private readonly Queue<Pedido> _fila = new();
+    private DecisaoForm? _decisaoAberta;
     private bool _primeiraVarredura = true;
     private bool _varrendo;
     private bool _podeMostrar;
@@ -42,6 +46,7 @@ public sealed class MainForm : Form
 
         _btnMonitorar.Checked = _config.Monitorar;
         _btnIniciar.Checked = Acoes.IniciaComWindows();
+        _btnBloqueioAuto.Checked = _config.BloqueioAutomatico;
 
         _timer.Interval = Math.Max(10, _config.IntervaloSegundos) * 1000;
         _timer.Tick += async (_, _) => await VerificarAsync(manual: false);
@@ -61,6 +66,15 @@ public sealed class MainForm : Form
         _btnMonitorar.Click += (_, _) => AlternarMonitoramento(_btnMonitorar.Checked);
         _btnIniciar.Click += (_, _) => AlternarInicio();
         _btnMostrarInfo.Click += (_, _) => PreencherLista();
+        _btnBloqueioAuto.Click += (_, _) =>
+        {
+            lock (_config) { _config.BloqueioAutomatico = _btnBloqueioAuto.Checked; _config.Salvar(); }
+            _rodape.Text = _btnBloqueioAuto.Checked
+                ? "Bloqueio automático ligado: IPs atacando serão bloqueados e você decide depois."
+                : "Bloqueio automático desligado: o Sentinela só avisa.";
+        };
+        var btnBloqueios = new ToolStripButton("Bloqueios...");
+        btnBloqueios.Click += (_, _) => AbrirBloqueios();
 
         var btnExportar = new ToolStripButton("Exportar relatório");
         btnExportar.Click += (_, _) => Exportar();
@@ -75,8 +89,8 @@ public sealed class MainForm : Form
 
         barra.Items.AddRange(new ToolStripItem[]
         {
-            _btnVerificar, new ToolStripSeparator(), _btnMonitorar, _btnIniciar, new ToolStripSeparator(),
-            _btnMostrarInfo, btnExportar, mais
+            _btnVerificar, new ToolStripSeparator(), _btnMonitorar, _btnIniciar, _btnBloqueioAuto, btnBloqueios,
+            new ToolStripSeparator(), _btnMostrarInfo, btnExportar, mais
         });
 
         _painelStatus.Dock = DockStyle.Top;
@@ -105,7 +119,7 @@ public sealed class MainForm : Form
         _lista.Columns.Add("Quando", 120);
         _lista.Columns.Add("Tipo", 140);
         _lista.Columns.Add("O que foi encontrado", 520);
-        _lista.Columns.Add("IP", 130);
+        _lista.Columns.Add("IP", 220);
         _lista.DoubleClick += (_, _) => MostrarDetalhe();
         _lista.ContextMenuStrip = MontarMenuLista();
         _lista.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) MostrarDetalhe(); };
@@ -127,6 +141,11 @@ public sealed class MainForm : Form
         menu.Items.Add(new ToolStripSeparator());
         var encerrar = menu.Items.Add("Encerrar o processo", null, (_, _) => EncerrarSelecionado());
         var bloquear = menu.Items.Add("Bloquear este IP no Firewall do Windows", null, (_, _) => BloquearSelecionado());
+        var desbloquear = menu.Items.Add("Desbloquear este IP", null, (_, _) => DesbloquearSelecionado());
+        var encerrarFerr = menu.Items.Add("Encerrar a ferramenta e parar o serviço dela", null, (_, _) =>
+        {
+            if (Selecionado() is { Ferramenta: not null } sel) AplicarEscolha(Escolha.EncerrarFerramenta, new Pedido(TipoPedido.AcessoPorFerramenta, sel));
+        });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Marcar como confiável (não mostrar mais)", null, (_, _) => ConfiarSelecionado());
         menu.Items.Add("Copiar", null, (_, _) => { if (Selecionado() is { } a) Clipboard.SetText(a.ToString()); });
@@ -136,7 +155,11 @@ public sealed class MainForm : Form
             var a = Selecionado();
             if (a is null) { e.Cancel = true; return; }
             encerrar.Enabled = a.Pid is > 4;
-            bloquear.Enabled = a.Ip is not null && !Rede.EhRedeInterna(System.Net.IPAddress.Parse(a.Ip));
+            bool bloqueado;
+            lock (_config) bloqueado = _config.BloqueioDe(a.Ip) is not null;
+            bloquear.Visible = a.Ip is not null && !bloqueado;
+            desbloquear.Visible = a.Ip is not null && bloqueado;
+            encerrarFerr.Visible = a.Ferramenta is not null;
         };
         return menu;
     }
@@ -173,10 +196,16 @@ public sealed class MainForm : Form
         try
         {
             var inicio = DateTime.Now;
-            _achados = await Task.Run(() => Varredor.Executar(_config));
+            var (lista, pedidos) = await Task.Run(() =>
+            {
+                var l = Varredor.Executar(_config, out var p);
+                return (l, p);
+            });
+            _achados = lista;
             PreencherLista();
             AtualizarStatus();
             Avisar();
+            Enfileirar(pedidos);
             _rodape.Text = $"Última verificação: {DateTime.Now:HH:mm:ss} ({(DateTime.Now - inicio).TotalSeconds:0.0}s)" +
                            (_config.Monitorar ? $" — monitorando a cada {_config.IntervaloSegundos}s" : " — monitoramento pausado") +
                            $" — eventos das últimas {_config.HorasEventos}h";
@@ -201,7 +230,7 @@ public sealed class MainForm : Form
             if (!_btnMostrarInfo.Checked && a.Gravidade == Gravidade.Info) continue;
             var item = new ListViewItem(new[]
             {
-                a.GravidadeTexto, a.Horario.ToString("dd/MM HH:mm:ss"), a.Categoria, a.Titulo, a.Ip ?? ""
+                a.GravidadeTexto, a.Horario.ToString("dd/MM HH:mm:ss"), a.Categoria, a.Titulo, TextoIp(a.Ip)
             })
             {
                 Tag = a,
@@ -217,6 +246,12 @@ public sealed class MainForm : Form
             _lista.Items.Add(item);
         }
         _lista.EndUpdate();
+    }
+
+    private string TextoIp(string? ip)
+    {
+        if (ip is null) return "";
+        lock (_config) return _config.BloqueioDe(ip) is not null ? "🔒 " + ip + " (bloqueado)" : ip;
     }
 
     private void AtualizarStatus()
@@ -309,16 +344,159 @@ public sealed class MainForm : Form
                 "Bloquear IP", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
         var erro = Acoes.BloquearIp(ip);
+        if (erro is null)
+        {
+            lock (_config)
+            {
+                _config.Bloqueios.RemoveAll(b => b.Ip == ip);
+                _config.IpsPermitidos.Remove(ip);
+                _config.Bloqueios.Add(new Bloqueio { Ip = ip, Motivo = "Bloqueio manual: " + Selecionado()?.Titulo, Expira = null });
+                _config.Salvar();
+            }
+            PreencherLista();
+        }
         MessageBox.Show(this, erro ?? $"{ip} bloqueado no firewall.", erro is null ? "Pronto" : "Erro",
             MessageBoxButtons.OK, erro is null ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+    }
+
+    private void DesbloquearSelecionado()
+    {
+        if (Selecionado() is not { Ip: string ip }) return;
+        var erro = Acoes.DesbloquearIp(ip);
+        if (erro is not null) { MessageBox.Show(this, erro, "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+        lock (_config) { _config.Bloqueios.RemoveAll(b => b.Ip == ip); _config.Salvar(); }
+        PreencherLista();
+    }
+
+    private void AbrirBloqueios()
+    {
+        using (var f = new BloqueiosForm(_config)) f.ShowDialog(this);
+        lock (_config) _btnBloqueioAuto.Checked = _config.BloqueioAutomatico;
+        PreencherLista();
+    }
+
+    // ================================================================ Decisões (bloqueou -> pergunta)
+
+    private void Enfileirar(List<Pedido> pedidos)
+    {
+        foreach (var p in pedidos)
+        {
+            string chave = p.Tipo + "|" + p.Achado.ChaveAviso;
+            if (_jaPerguntados.Add(chave)) _fila.Enqueue(p);
+        }
+        ProximaDecisao();
+    }
+
+    private void ProximaDecisao()
+    {
+        if (_decisaoAberta is not null || _fila.Count == 0) return;
+        var pedido = _fila.Dequeue();
+        int duracao;
+        lock (_config) duracao = _config.DuracaoBloqueioHoras;
+
+        // Pode já ter sido resolvido enquanto esperava na fila
+        if (pedido.Tipo == TipoPedido.IpBloqueado)
+        {
+            bool aindaBloqueado;
+            lock (_config) aindaBloqueado = _config.BloqueioDe(pedido.Achado.Ip) is not null;
+            if (!aindaBloqueado) { ProximaDecisao(); return; }
+        }
+
+        int bloqueiosNaFila = _fila.Count(p => p.Tipo == TipoPedido.IpBloqueado);
+        var f = new DecisaoForm(pedido, bloqueiosNaFila, duracao);
+        _decisaoAberta = f;
+        f.FormClosed += (_, _) =>
+        {
+            _decisaoAberta = null;
+            AplicarEscolha(f.Escolha, pedido);
+            f.Dispose();
+            BeginInvoke(new Action(ProximaDecisao));
+        };
+        f.Show();
+        f.Activate();
+    }
+
+    private void AplicarEscolha(Escolha escolha, Pedido pedido)
+    {
+        var a = pedido.Achado;
+        string? erro = null;
+        switch (escolha)
+        {
+            case Escolha.ManterTodos:
+                // tira da fila os outros avisos de bloqueio (continuam bloqueados)
+                var resto = _fila.Where(p => p.Tipo != TipoPedido.IpBloqueado).ToList();
+                _fila.Clear();
+                foreach (var p in resto) _fila.Enqueue(p);
+                break;
+
+            case Escolha.BloquearSempre:
+                lock (_config)
+                {
+                    if (_config.BloqueioDe(a.Ip) is { } b) b.Expira = null;
+                    _config.Salvar();
+                }
+                break;
+
+            case Escolha.Permitir when a.Ip is not null:
+                erro = Acoes.DesbloquearIp(a.Ip);
+                lock (_config)
+                {
+                    _config.Bloqueios.RemoveAll(b => b.Ip == a.Ip);
+                    if (!_config.IpPermitido(a.Ip)) _config.IpsPermitidos.Add(a.Ip);
+                    _config.Salvar();
+                }
+                break;
+
+            case Escolha.TentarDeNovo when a.Ip is not null:
+                erro = Acoes.BloquearIp(a.Ip);
+                if (erro is null)
+                    lock (_config)
+                    {
+                        _config.Bloqueios.Add(new Bloqueio
+                        {
+                            Ip = a.Ip, Motivo = a.Titulo, Automatico = true,
+                            Expira = _config.DuracaoBloqueioHoras > 0 ? DateTime.Now.AddHours(_config.DuracaoBloqueioHoras) : null
+                        });
+                        _config.Salvar();
+                    }
+                break;
+
+            case Escolha.EncerrarFerramenta when a.Ferramenta is not null:
+                if (MessageBox.Show(this, $"Encerrar todos os processos do {a.Ferramenta} e parar o serviço dele?
+
+" +
+                                          "Quem estiver conectado cai na hora. O serviço pode voltar ao reiniciar o PC; " +
+                                          "se você não usa, desinstale-o pelo Painel de Controle.",
+                        "Encerrar " + a.Ferramenta, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                    erro = Acoes.EncerrarFerramenta(a.Ferramenta);
+                break;
+
+            case Escolha.ConfiarId:
+                lock (_config)
+                {
+                    if (!_config.Confiaveis.Contains(a.Chave, StringComparer.OrdinalIgnoreCase)) _config.Confiaveis.Add(a.Chave);
+                    _config.Salvar();
+                }
+                break;
+        }
+
+        try { File.AppendAllText(Config.ArquivoHistorico, $"[{DateTime.Now:dd/MM/yyyy HH:mm:ss}] Decisão: {escolha} — {a.Titulo}{Environment.NewLine}"); }
+        catch { }
+
+        if (erro is not null) MessageBox.Show(this, erro, "Algo não deu certo", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        if (escolha is not (Escolha.Depois or Escolha.ManterBloqueado)) _ = VerificarAsync(manual: true);
+        else PreencherLista();
     }
 
     private void ConfiarSelecionado()
     {
         if (Selecionado() is not { } a) return;
-        if (!_config.Confiaveis.Contains(a.Chave, StringComparer.OrdinalIgnoreCase))
-            _config.Confiaveis.Add(a.Chave);
-        _config.Salvar();
+        lock (_config)
+        {
+            if (!_config.Confiaveis.Contains(a.Chave, StringComparer.OrdinalIgnoreCase))
+                _config.Confiaveis.Add(a.Chave);
+            _config.Salvar();
+        }
         _achados.Remove(a);
         PreencherLista();
         AtualizarStatus();
@@ -402,6 +580,7 @@ public sealed class MainForm : Form
         {
             MessageBox.Show(this, erro, "Não foi possível alterar", MessageBoxButtons.OK, MessageBoxIcon.Error);
             _btnIniciar.Checked = Acoes.IniciaComWindows();
+        _btnBloqueioAuto.Checked = _config.BloqueioAutomatico;
         }
         else if (_btnIniciar.Checked && !_config.Monitorar)
         {

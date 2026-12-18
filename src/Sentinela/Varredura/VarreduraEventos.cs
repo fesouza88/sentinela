@@ -14,7 +14,8 @@ internal static class VarreduraEventos
 
     private sealed class Grupo
     {
-        public int Total;
+        public static DateTime CorteRecente = DateTime.Now.AddMinutes(-10);
+        public int Total, Recentes;
         public DateTime Primeiro = DateTime.MaxValue, Ultimo = DateTime.MinValue;
         public readonly HashSet<string> Usuarios = new(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<string> Estacoes = new(StringComparer.OrdinalIgnoreCase);
@@ -22,6 +23,7 @@ internal static class VarreduraEventos
         public void Somar(DateTime quando, string? usuario, string? estacao)
         {
             Total++;
+            if (quando >= CorteRecente) Recentes++;
             if (quando < Primeiro) Primeiro = quando;
             if (quando > Ultimo) Ultimo = quando;
             if (!string.IsNullOrWhiteSpace(usuario) && usuario != "-" && Usuarios.Count < 15) Usuarios.Add(usuario);
@@ -36,6 +38,8 @@ internal static class VarreduraEventos
 
     public static IEnumerable<Achado> Executar(Contexto ctx, int horas)
     {
+        var cfg = ctx.Config;
+        Grupo.CorteRecente = DateTime.Now.AddMinutes(-Math.Max(1, cfg.JanelaMinutos));
         var achados = new List<Achado>();
         long ms = (long)TimeSpan.FromHours(horas).TotalMilliseconds;
         string janela = $"TimeCreated[timediff(@SystemTime) <= {ms}]";
@@ -93,7 +97,9 @@ internal static class VarreduraEventos
                     : ""),
                 Chave = $"falha:{ip}",
                 Versao = Faixa(g.Total),
-                Ip = desconhecido ? null : ip
+                Ip = desconhecido ? null : ip,
+                BloquearAuto = !desconhecido && g.Recentes >= Math.Max(1, cfg.TentativasParaBloquear)
+                               && !Rede.EhRedeInterna(System.Net.IPAddress.Parse(ip))
             });
         }
 
@@ -162,7 +168,8 @@ internal static class VarreduraEventos
                           "Se não foi você, troque a senha imediatamente e desative a Área de Trabalho Remota.",
                 Chave = $"rdp-login:{ip}",
                 Versao = g.Ultimo.ToString("yyyyMMddHHmm"),
-                Ip = ip
+                Ip = ip,
+                BloquearAuto = g.Recentes > 0 && !Rede.EhRedeInterna(System.Net.IPAddress.Parse(ip))
             });
         }
 
@@ -180,7 +187,8 @@ internal static class VarreduraEventos
                     : "\nNormal se outro aparelho da sua casa/empresa acessa pastas compartilhadas deste PC."),
                 Chave = $"rede-login:{ip}",
                 Versao = externa ? g.Ultimo.ToString("yyyyMMddHH") : "",
-                Ip = ip
+                Ip = ip,
+                BloquearAuto = externa && g.Recentes > 0
             });
         }
 

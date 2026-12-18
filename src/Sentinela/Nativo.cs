@@ -188,6 +188,42 @@ internal static class Nativo
     /// <summary>A porta vem em ordem de rede nos 16 bits baixos.</summary>
     private static int Porta(int valor) => ((valor & 0xFF) << 8) | ((valor >> 8) & 0xFF);
 
+    // ---------------------------------------------------------------- Cortar conexão / sessão
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MIB_TCPROW
+    {
+        public int dwState;
+        public uint dwLocalAddr;
+        public int dwLocalPort;
+        public uint dwRemoteAddr;
+        public int dwRemotePort;
+    }
+
+    [DllImport("iphlpapi.dll")]
+    private static extern int SetTcpEntry(ref MIB_TCPROW row);
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    private static extern bool WTSDisconnectSession(IntPtr hServer, int sessionId, bool wait);
+
+    /// <summary>Derruba uma conexão TCP IPv4 já estabelecida (exige administrador).</summary>
+    public static bool CortarConexao(ConexaoTcp c)
+    {
+        if (c.Local.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return false;
+        var linha = new MIB_TCPROW
+        {
+            dwState = 12, // MIB_TCP_STATE_DELETE_TCB
+            dwLocalAddr = BitConverter.ToUInt32(c.Local.GetAddressBytes(), 0),
+            dwLocalPort = Porta(c.PortaLocal),
+            dwRemoteAddr = BitConverter.ToUInt32(c.Remoto.GetAddressBytes(), 0),
+            dwRemotePort = Porta(c.PortaRemota)
+        };
+        return SetTcpEntry(ref linha) == 0;
+    }
+
+    /// <summary>Desconecta a sessão (sem fazer logoff: os programas abertos continuam lá).</summary>
+    public static bool DesconectarSessao(int sessao) => WTSDisconnectSession(IntPtr.Zero, sessao, false);
+
     // ---------------------------------------------------------------- Caminho do executável
 
     [DllImport("kernel32.dll", SetLastError = true)]

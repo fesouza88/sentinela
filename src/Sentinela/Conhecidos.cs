@@ -141,6 +141,7 @@ internal static class Rede
 /// <summary>Fotografia do sistema compartilhada entre as varreduras de uma rodada.</summary>
 internal sealed class Contexto
 {
+    public Config Config { get; }
     public Dictionary<int, string> Processos { get; } = new();
     public List<ConexaoTcp> Conexoes { get; }
     public HashSet<int> PortasEscutando { get; }
@@ -148,8 +149,9 @@ internal sealed class Contexto
     private readonly Dictionary<int, string?> _caminhos = new();
     private readonly Dictionary<string, bool> _assinados = new(StringComparer.OrdinalIgnoreCase);
 
-    public Contexto()
+    public Contexto(Config config)
     {
+        Config = config;
         foreach (var p in Process.GetProcesses())
         {
             using (p) Processos[p.Id] = p.ProcessName;

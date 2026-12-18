@@ -48,14 +48,28 @@ internal static class Acoes
 
     // ---------------------------------------------------- Firewall
 
+    public static string NomeRegra(string ip) => $"Sentinela - bloqueio {ip}";
+
     public static string? BloquearIp(string ipTexto)
     {
         if (!IPAddress.TryParse(ipTexto, out var ip)) return "Endereço IP inválido.";
         try
         {
+            Executar("netsh.exe", "advfirewall", "firewall", "delete", "rule", $"name={NomeRegra(ip.ToString())}");
             var r = Executar("netsh.exe", "advfirewall", "firewall", "add", "rule",
-                $"name=Sentinela - bloqueio {ip}", "dir=in", "action=block", $"remoteip={ip}", "enable=yes");
+                $"name={NomeRegra(ip.ToString())}", "dir=in", "action=block", $"remoteip={ip}", "enable=yes");
             return r.Codigo == 0 ? null : r.Saida;
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    public static string? DesbloquearIp(string ipTexto)
+    {
+        if (!IPAddress.TryParse(ipTexto, out var ip)) return "Endereço IP inválido.";
+        try
+        {
+            var r = Executar("netsh.exe", "advfirewall", "firewall", "delete", "rule", $"name={NomeRegra(ip.ToString())}");
+            return r.Codigo == 0 || r.Saida.Contains("No rules", StringComparison.OrdinalIgnoreCase) ? null : r.Saida;
         }
         catch (Exception ex) { return ex.Message; }
     }
@@ -72,5 +86,40 @@ internal static class Acoes
         }
         catch (ArgumentException) { return null; } // já terminou
         catch (Exception ex) { return ex.Message; }
+    }
+
+    /// <summary>Encerra todos os processos de uma ferramenta remota e para os serviços dela.</summary>
+    public static string? EncerrarFerramenta(string ferramenta)
+    {
+        var erros = new List<string>();
+        var trechos = Conhecidos.Servicos.Where(s => s.Ferramenta == ferramenta).Select(s => s.Trecho).ToList();
+        try
+        {
+            foreach (var svc in System.ServiceProcess.ServiceController.GetServices())
+            {
+                using (svc)
+                {
+                    string t = (svc.ServiceName + " " + svc.DisplayName).ToLowerInvariant();
+                    if (!trechos.Any(t.Contains)) continue;
+                    try
+                    {
+                        if (svc.Status == System.ServiceProcess.ServiceControllerStatus.Running) svc.Stop();
+                    }
+                    catch (Exception ex) { erros.Add($"serviço {svc.ServiceName}: {ex.Message}"); }
+                }
+            }
+        }
+        catch (Exception ex) { erros.Add(ex.Message); }
+
+        foreach (var p in Process.GetProcesses())
+        {
+            using (p)
+            {
+                if (!Conhecidos.Processos.TryGetValue(p.ProcessName, out var f) || f != ferramenta) continue;
+                try { p.Kill(entireProcessTree: true); }
+                catch (Exception ex) { erros.Add($"{p.ProcessName}: {ex.Message}"); }
+            }
+        }
+        return erros.Count == 0 ? null : string.Join("\n", erros);
     }
 }
