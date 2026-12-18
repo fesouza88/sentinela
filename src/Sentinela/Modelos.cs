@@ -39,6 +39,10 @@ public sealed class Achado
     /// <summary>MAC do dispositivo da rede, quando o achado for sobre um aparelho.</summary>
     public string? Mac { get; init; }
 
+    /// <summary>Para alertas do roteador: MAC original e nome do adaptador de rede.</summary>
+    public string? MacOriginal { get; init; }
+    public string? Interface { get; init; }
+
     /// <summary>Nome da ferramenta (AnyDesk, TeamViewer...) quando houver.</summary>
     public string? Ferramenta { get; init; }
 
@@ -78,6 +82,38 @@ public sealed class Config
     public bool BloquearDispositivoNovo { get; set; }
     /// <summary>A primeira varredura marca tudo que já existe como conhecido.</summary>
     public bool DispositivosLinhaBaseFeita { get; set; }
+
+    public List<RoteadorConhecido> Roteadores { get; set; } = new();
+
+    // ---------------------------------------------- Telegram
+    public bool TelegramAtivo { get; set; }
+    public string? TelegramTokenProtegido { get; set; }
+    public long TelegramChatId { get; set; }
+    public bool TelegramAtencao { get; set; }
+
+    /// <summary>Token do bot, guardado criptografado com a conta do Windows (DPAPI).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? TelegramToken
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(TelegramTokenProtegido)) return null;
+            try
+            {
+                var b = System.Security.Cryptography.ProtectedData.Unprotect(
+                    Convert.FromBase64String(TelegramTokenProtegido), null,
+                    System.Security.Cryptography.DataProtectionScope.CurrentUser);
+                return System.Text.Encoding.UTF8.GetString(b);
+            }
+            catch { return null; }
+        }
+        set
+        {
+            TelegramTokenProtegido = string.IsNullOrWhiteSpace(value) ? null : Convert.ToBase64String(
+                System.Security.Cryptography.ProtectedData.Protect(System.Text.Encoding.UTF8.GetBytes(value.Trim()), null,
+                    System.Security.Cryptography.DataProtectionScope.CurrentUser));
+        }
+    }
 
     public Dispositivo? DispositivoPorMac(string? mac) =>
         mac is null ? null : Dispositivos.FirstOrDefault(d => string.Equals(d.Mac, mac, StringComparison.OrdinalIgnoreCase));
@@ -135,6 +171,14 @@ public sealed class Bloqueio
     public bool Automatico { get; set; }
 
     public string ExpiraTexto => Expira is null ? "nunca (permanente)" : Expira.Value.ToString("dd/MM/yyyy HH:mm");
+}
+
+public sealed class RoteadorConhecido
+{
+    public string Ip { get; set; } = "";
+    public string Mac { get; set; } = "";
+    public string Interface { get; set; } = "";
+    public DateTime Desde { get; set; } = DateTime.Now;
 }
 
 public sealed class Dispositivo

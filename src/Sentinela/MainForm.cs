@@ -21,6 +21,9 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _timer = new();
 
     private readonly AbaDispositivos _abaDispositivos;
+    private TelegramBot? _telegram;
+    private readonly Dictionary<string, (Pedido Pedido, long? Mensagem)> _pedidosTelegram = new();
+    private readonly Dictionary<Pedido, string> _idTelegram = new();
     private DateTime _ultimaVarreduraRede = DateTime.MinValue;
     private List<Achado> _achados = new();
     private readonly HashSet<string> _jaAvisados = new();
@@ -56,6 +59,7 @@ public sealed class MainForm : Form
         _timer.Enabled = _config.Monitorar;
 
         _ = Handle; // cria a janela mesmo começando escondido na bandeja
+        IniciarTelegram();
         BeginInvoke(new Action(async () => await VerificarAsync(manual: true)));
     }
 
@@ -76,6 +80,13 @@ public sealed class MainForm : Form
                 ? "Bloqueio automático ligado: IPs atacando serão bloqueados e você decide depois."
                 : "Bloqueio automático desligado: o Sentinela só avisa.";
         };
+        var btnCelular = new ToolStripButton("📱 Celular...");
+        btnCelular.ToolTipText = "Receber alertas e decidir pelo celular (Telegram)";
+        btnCelular.Click += (_, _) =>
+        {
+            using (var f = new TelegramForm(_config))
+                if (f.ShowDialog(this) == DialogResult.OK) IniciarTelegram();
+        };
         var btnBloqueios = new ToolStripButton("Bloqueios...");
         btnBloqueios.Click += (_, _) => AbrirBloqueios();
 
@@ -92,7 +103,7 @@ public sealed class MainForm : Form
 
         barra.Items.AddRange(new ToolStripItem[]
         {
-            _btnVerificar, new ToolStripSeparator(), _btnMonitorar, _btnIniciar, _btnBloqueioAuto, btnBloqueios,
+            _btnVerificar, new ToolStripSeparator(), _btnMonitorar, _btnIniciar, _btnBloqueioAuto, btnBloqueios, btnCelular,
             new ToolStripSeparator(), _btnMostrarInfo, btnExportar, mais
         });
 
@@ -157,6 +168,7 @@ public sealed class MainForm : Form
         {
             if (Selecionado() is { Ferramenta: not null } sel) AplicarEscolha(Escolha.EncerrarFerramenta, new Pedido(TipoPedido.AcessoPorFerramenta, sel));
         });
+        var fixarArp = menu.Items.Add("Fixar o MAC original do roteador neste PC", null, (_, _) => FixarArpSelecionado());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Marcar como confiável (não mostrar mais)", null, (_, _) => ConfiarSelecionado());
         menu.Items.Add("Copiar", null, (_, _) => { if (Selecionado() is { } a) Clipboard.SetText(a.ToString()); });
@@ -171,6 +183,7 @@ public sealed class MainForm : Form
             bloquear.Visible = a.Ip is not null && !bloqueado;
             desbloquear.Visible = a.Ip is not null && bloqueado;
             encerrarFerr.Visible = a.Ferramenta is not null;
+            fixarArp.Visible = a.MacOriginal is not null && a.Interface is not null;
         };
         return menu;
     }
@@ -219,7 +232,7 @@ public sealed class MainForm : Form
             PreencherLista();
             _abaDispositivos.Recarregar();
             AtualizarStatus();
-            Avisar();
+            Avisar(pedidos.Select(p => p.Achado).ToHashSet());
             Enfileirar(pedidos);
             _rodape.Text = $"Última verificação: {DateTime.Now:HH:mm:ss} ({(DateTime.Now - inicio).TotalSeconds:0.0}s)" +
                            (_config.Monitorar ? $" — monitorando a cada {_config.IntervaloSegundos}s" : " — monitoramento pausado") +
@@ -298,13 +311,20 @@ public sealed class MainForm : Form
     }
 
     /// <summary>Mostra balão e grava no histórico os achados que ainda não tinham sido avisados.</summary>
-    private void Avisar()
+    private void Avisar(HashSet<Achado> comDecisao)
     {
         var novos = _achados
             .Where(a => a.Gravidade >= Gravidade.Atencao && !_jaAvisados.Contains(a.ChaveAviso))
             .ToList();
         foreach (var a in novos) _jaAvisados.Add(a.ChaveAviso);
         if (novos.Count == 0) { _primeiraVarredura = false; return; }
+
+        // Celular: alertas sempre; itens de atenção se você pediu (na 1ª verificação, só alertas)
+        bool atencaoNoCelular;
+        lock (_config) atencaoNoCelular = _config.TelegramAtencao;
+        foreach (var a in novos.Where(a => !comDecisao.Contains(a)
+                                           && (a.Gravidade == Gravidade.Alerta || (atencaoNoCelular && !_primeiraVarredura))))
+            EnviarTelegram(a);
 
         try
         {
@@ -397,7 +417,9 @@ public sealed class MainForm : Form
         foreach (var p in pedidos)
         {
             string chave = p.Tipo + "|" + p.Achado.ChaveAviso;
-            if (_jaPerguntados.Add(chave)) _fila.Enqueue(p);
+            if (!_jaPerguntados.Add(chave)) continue;
+            _fila.Enqueue(p);
+            EnviarPedidoTelegram(p);
         }
         ProximaDecisao();
     }
@@ -423,7 +445,9 @@ public sealed class MainForm : Form
         f.FormClosed += (_, _) =>
         {
             _decisaoAberta = null;
-            AplicarEscolha(f.Escolha, pedido);
+            if (!f.DecididoRemotamente && f.Escolha != Escolha.Depois)
+                FinalizarTelegram(pedido, "✅ Decidido no PC: " + TextoEscolha(f.Escolha));
+            AplicarEscolha(f.Escolha, pedido, confirmar: !f.DecididoRemotamente);
             f.Dispose();
             BeginInvoke(new Action(ProximaDecisao));
         };
@@ -431,7 +455,7 @@ public sealed class MainForm : Form
         f.Activate();
     }
 
-    private void AplicarEscolha(Escolha escolha, Pedido pedido)
+    private void AplicarEscolha(Escolha escolha, Pedido pedido, bool confirmar = true)
     {
         var a = pedido.Achado;
         string? erro = null;
@@ -440,6 +464,8 @@ public sealed class MainForm : Form
             case Escolha.ManterTodos:
                 // tira da fila os outros avisos de bloqueio (continuam bloqueados)
                 var resto = _fila.Where(p => p.Tipo != TipoPedido.IpBloqueado).ToList();
+                foreach (var p in _fila.Where(p => p.Tipo == TipoPedido.IpBloqueado))
+                    FinalizarTelegram(p, "✅ Mantido bloqueado (decidido no PC)");
                 _fila.Clear();
                 foreach (var p in resto) _fila.Enqueue(p);
                 break;
@@ -477,7 +503,7 @@ public sealed class MainForm : Form
                 break;
 
             case Escolha.EncerrarFerramenta when a.Ferramenta is not null:
-                if (MessageBox.Show(this, $"Encerrar todos os processos do {a.Ferramenta} e parar o serviço dele?\n\n" +
+                if (!confirmar || MessageBox.Show(this, $"Encerrar todos os processos do {a.Ferramenta} e parar o serviço dele?\n\n" +
                                           "Quem estiver conectado cai na hora. O serviço pode voltar ao reiniciar o PC; " +
                                           "se você não usa, desinstale-o pelo Painel de Controle.",
                         "Encerrar " + a.Ferramenta, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
@@ -514,7 +540,18 @@ public sealed class MainForm : Form
     private void ConfiarSelecionado()
     {
         if (Selecionado() is not { } a) return;
-        if (a.Mac is not null)
+        if (a.Chave.StartsWith("mitm:roteador:"))
+        {
+            if (MessageBox.Show(this, $"Aceitar {a.Mac} como o MAC verdadeiro do roteador?\n\nFaça isso só se você trocou o roteador " +
+                                      "(ou a operadora trocou). Se não trocou, isso pode ser um ataque.",
+                    "Roteador novo?", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            VarreduraHomemNoMeio.AceitarMacAtual(_config, a);
+            _achados.Remove(a);
+            PreencherLista();
+            AtualizarStatus();
+            return;
+        }
+        if (a.Mac is not null && a.Chave.StartsWith("dispositivo:"))
         {
             lock (_config)
             {
@@ -634,6 +671,236 @@ public sealed class MainForm : Form
         catch { }
     }
 
+    // ================================================================ Celular (Telegram)
+
+    private void IniciarTelegram()
+    {
+        _telegram?.Dispose();
+        _telegram = null;
+        string? token;
+        long chat;
+        bool ativo;
+        lock (_config)
+        {
+            token = _config.TelegramToken;
+            chat = _config.TelegramChatId;
+            ativo = _config.TelegramAtivo;
+        }
+        if (!ativo || string.IsNullOrWhiteSpace(token) || chat == 0) return;
+
+        _telegram = new TelegramBot(token, chat);
+        _telegram.IniciarEscuta(
+            u => { try { BeginInvoke(new Action(() => _ = TratarTelegramAsync(u))); } catch { } },
+            erro => { try { BeginInvoke(new Action(() => _rodape.Text = "Telegram: " + erro)); } catch { } });
+    }
+
+    private static string Emoji(Achado a) => a.Gravidade switch
+    {
+        Gravidade.Alerta => "🚨",
+        Gravidade.Atencao => "⚠️",
+        _ => "ℹ️"
+    };
+
+    private static string MensagemDe(Achado a, string? cabecalho = null)
+    {
+        string detalhe = a.Detalhe.Length > 900 ? a.Detalhe[..900] + "…" : a.Detalhe;
+        return $"{Emoji(a)} <b>{TelegramBot.Html(cabecalho ?? "Sentinela")}</b> — {TelegramBot.Html(Environment.MachineName)}\n" +
+               $"<b>{TelegramBot.Html(a.Titulo)}</b>\n\n{TelegramBot.Html(detalhe)}\n\n<i>{a.Horario:dd/MM HH:mm:ss}</i>";
+    }
+
+    private void EnviarTelegram(Achado a)
+    {
+        var bot = _telegram;
+        if (bot is null) return;
+        _ = Task.Run(async () =>
+        {
+            try { await bot.EnviarAsync(MensagemDe(a)); } catch { }
+        });
+    }
+
+    private static readonly Dictionary<Escolha, string> TextosEscolha = new()
+    {
+        [Escolha.ManterBloqueado] = "manter bloqueado",
+        [Escolha.ManterTodos] = "manter todos bloqueados",
+        [Escolha.BloquearSempre] = "bloquear para sempre",
+        [Escolha.Permitir] = "permitir este IP",
+        [Escolha.EncerrarFerramenta] = "encerrar a ferramenta",
+        [Escolha.ConfiarId] = "confiar neste ID",
+        [Escolha.TentarDeNovo] = "tentar bloquear de novo",
+        [Escolha.LiberarDispositivo] = "liberar o dispositivo",
+        [Escolha.Depois] = "decidir depois"
+    };
+
+    private static string TextoEscolha(Escolha e) => TextosEscolha.TryGetValue(e, out var t) ? t : e.ToString();
+
+    private static List<(string, Escolha)[]> BotoesPara(Pedido p) => p.Tipo switch
+    {
+        TipoPedido.IpBloqueado => new()
+        {
+            new[] { ("🔒 Manter bloqueado", Escolha.ManterBloqueado), ("⛔ Para sempre", Escolha.BloquearSempre) },
+            new[] { ("✅ Permitir este IP", Escolha.Permitir) }
+        },
+        TipoPedido.FalhaAoBloquear => new()
+        {
+            new[] { ("🔁 Tentar de novo", Escolha.TentarDeNovo), ("✅ Permitir", Escolha.Permitir) }
+        },
+        TipoPedido.DispositivoBloqueado => new()
+        {
+            new[] { ("🔒 Manter bloqueado", Escolha.ManterBloqueado), ("✅ Liberar (é meu)", Escolha.LiberarDispositivo) }
+        },
+        _ => new()
+        {
+            new[] { ($"🛑 Encerrar {p.Achado.Ferramenta} agora", Escolha.EncerrarFerramenta) },
+            new[] { ("👍 Fui eu / confio neste ID", Escolha.ConfiarId) }
+        }
+    };
+
+    private void EnviarPedidoTelegram(Pedido p)
+    {
+        var bot = _telegram;
+        if (bot is null) return;
+        string id = Guid.NewGuid().ToString("N")[..8];
+        _idTelegram[p] = id;
+        _pedidosTelegram[id] = (p, null);
+
+        string cabecalho = p.Tipo switch
+        {
+            TipoPedido.IpBloqueado => "Acesso bloqueado",
+            TipoPedido.DispositivoBloqueado => "Dispositivo novo bloqueado",
+            TipoPedido.FalhaAoBloquear => "Não consegui bloquear",
+            _ => $"Alguém entrou pelo {p.Achado.Ferramenta}"
+        };
+        var botoes = BotoesPara(p).Select(l => l.Select(b => (b.Item1, $"p:{id}:{(int)b.Item2}"))).ToList();
+        string texto = MensagemDe(p.Achado, cabecalho);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                long? msg = await bot.EnviarAsync(texto, botoes);
+                BeginInvoke(new Action(() =>
+                {
+                    if (_pedidosTelegram.ContainsKey(id)) _pedidosTelegram[id] = (p, msg);
+                }));
+            }
+            catch { }
+        });
+    }
+
+    /// <summary>Atualiza a mensagem do celular quando a decisão foi tomada (no PC ou lá).</summary>
+    private void FinalizarTelegram(Pedido p, string resultado)
+    {
+        if (!_idTelegram.Remove(p, out var id)) return;
+        if (!_pedidosTelegram.Remove(id, out var info) || info.Mensagem is not long msg || _telegram is null) return;
+        var bot = _telegram;
+        string texto = MensagemDe(p.Achado) + $"\n\n<b>{TelegramBot.Html(resultado)}</b>";
+        _ = Task.Run(() => bot.EditarAsync(msg, texto));
+    }
+
+    private async Task TratarTelegramAsync(AtualizacaoTelegram u)
+    {
+        var bot = _telegram;
+        if (bot is null) return;
+
+        // ---- botões
+        if (u.CallbackId is not null)
+        {
+            if (u.Dados == "teste") { await bot.ResponderBotaoAsync(u.CallbackId, "Funcionando! 🐕"); return; }
+            var partes = (u.Dados ?? "").Split(':');
+            if (partes.Length != 3 || partes[0] != "p" || !int.TryParse(partes[2], out int n)
+                || !_pedidosTelegram.TryGetValue(partes[1], out var info))
+            {
+                await bot.ResponderBotaoAsync(u.CallbackId, "Isso já foi decidido.");
+                if (u.MensagemId is long m) await bot.EditarAsync(m, "✅ <i>Já decidido.</i>");
+                return;
+            }
+
+            var escolha = (Escolha)n;
+            var pedido = info.Pedido;
+            _pedidosTelegram.Remove(partes[1]);
+            _idTelegram.Remove(pedido);
+
+            if (_decisaoAberta?.Pedido == pedido)
+                _decisaoAberta.Decidir(escolha); // fecha a janela no PC e aplica
+            else
+            {
+                if (_fila.Contains(pedido))
+                {
+                    var resto = _fila.Where(p => p != pedido).ToList();
+                    _fila.Clear();
+                    foreach (var p in resto) _fila.Enqueue(p);
+                }
+                AplicarEscolha(escolha, pedido, confirmar: false);
+            }
+
+            await bot.ResponderBotaoAsync(u.CallbackId, "Feito: " + TextoEscolha(escolha));
+            if (info.Mensagem is long msg)
+                await bot.EditarAsync(msg, MensagemDe(pedido.Achado) + $"\n\n<b>✅ Decidido pelo celular: {TextoEscolha(escolha)}</b>");
+            return;
+        }
+
+        // ---- comandos
+        string cmd = (u.Texto ?? "").Trim().Split(' ', '@')[0].ToLowerInvariant();
+        switch (cmd)
+        {
+            case "/status":
+                await bot.EnviarAsync(ResumoTelegram());
+                break;
+
+            case "/verificar":
+                await bot.EnviarAsync("🔎 Verificando...");
+                await VerificarAsync(manual: true, varrerRede: false);
+                await bot.EnviarAsync(ResumoTelegram());
+                break;
+
+            case "/bloqueios":
+                string lista;
+                lock (_config)
+                {
+                    var ips = _config.Bloqueios.Select(b => $"• {b.Ip} — até {b.ExpiraTexto}\n  <i>{TelegramBot.Html(b.Motivo)}</i>");
+                    var disps = _config.Dispositivos.Where(d => d.Bloqueado).Select(d => $"• {TelegramBot.Html(d.NomeExibicao)} ({d.Ip}, {d.Mac})");
+                    lista = "🔒 <b>IPs bloqueados</b>\n" + (ips.Any() ? string.Join("\n", ips) : "nenhum") +
+                            "\n\n📵 <b>Dispositivos bloqueados</b>\n" + (disps.Any() ? string.Join("\n", disps) : "nenhum");
+                }
+                await bot.EnviarAsync(lista);
+                break;
+
+            default:
+                await bot.EnviarAsync("🐕 <b>Sentinela</b> — " + TelegramBot.Html(Environment.MachineName) + "\n\n" +
+                                      "/status — situação agora\n/verificar — fazer uma verificação\n/bloqueios — IPs e dispositivos bloqueados");
+                break;
+        }
+    }
+
+    private string ResumoTelegram()
+    {
+        var alertas = _achados.Where(a => a.Gravidade == Gravidade.Alerta).ToList();
+        var atencoes = _achados.Where(a => a.Gravidade == Gravidade.Atencao).ToList();
+        int online;
+        lock (_config) online = _config.Dispositivos.Count(d => d.Online);
+        string icone = alertas.Count > 0 ? "🔴" : atencoes.Count > 0 ? "🟠" : "🟢";
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"{icone} <b>{TelegramBot.Html(_status.Text)}</b>\n{TelegramBot.Html(Environment.MachineName)} · {DateTime.Now:dd/MM HH:mm}\n");
+        sb.Append($"Alertas: {alertas.Count} · Atenção: {atencoes.Count} · Dispositivos online: {online}\n");
+        foreach (var a in alertas.Concat(atencoes).Take(8))
+            sb.Append($"\n{Emoji(a)} {TelegramBot.Html(a.Titulo)}");
+        return sb.ToString();
+    }
+
+    // ================================================================ Roteador (homem no meio)
+
+    private void FixarArpSelecionado()
+    {
+        if (Selecionado() is not { MacOriginal: string mac, Interface: string iface, Ip: string ip }) return;
+        if (MessageBox.Show(this, $"Gravar {mac} como MAC fixo do roteador {ip} na rede \"{iface}\"?\n\n" +
+                                  "Enquanto o PC estiver ligado, ele vai ignorar qualquer aparelho que tente se passar pelo roteador. " +
+                                  "Ao reiniciar o PC, volta ao normal (por segurança, caso o roteador seja trocado).",
+                "Fixar MAC do roteador", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        var erro = Acoes.FixarArp(iface, ip, mac);
+        MessageBox.Show(this, erro ?? "Pronto. O MAC do roteador está fixado até o próximo reinício.",
+            erro is null ? "Feito" : "Erro", MessageBoxButtons.OK, erro is null ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+    }
+
     // ================================================================ Janela x bandeja
 
     protected override void SetVisibleCore(bool value)
@@ -670,6 +937,17 @@ public sealed class MainForm : Form
 
     private void Sair()
     {
+        if (_telegram is not null)
+        {
+            try
+            {
+                _telegram.EnviarAsync($"⚠️ <b>O Sentinela foi encerrado</b> em {TelegramBot.Html(Environment.MachineName)} " +
+                                      $"às {DateTime.Now:HH:mm}.\nSe não foi você, alguém pode estar desligando a proteção.")
+                    .Wait(TimeSpan.FromSeconds(4));
+            }
+            catch { }
+            _telegram.Dispose();
+        }
         _saindo = true;
         _bandeja.Visible = false;
         Application.Exit();

@@ -104,6 +104,19 @@ internal static class Conhecidos
 
 internal static class Rede
 {
+    /// <summary>Pastas onde programas legítimos raramente ficam (típico de malware).</summary>
+    public static readonly string[] PastasIncomuns =
+    {
+        @"\appdata\local\temp\", @"\windows\temp\", @"\downloads\", @"\users\public\",
+        @"\appdata\roaming\", @"\programdata\", @"\$recycle.bin\", @"\perflogs\"
+    };
+
+    public static bool EmPastaIncomum(string caminho)
+    {
+        string min = caminho.ToLowerInvariant();
+        return PastasIncomuns.Any(min.Contains);
+    }
+
     public static IPAddress Normalizar(IPAddress ip) => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
 
     public static bool EhLocal(IPAddress ip)
@@ -145,6 +158,10 @@ internal sealed class Contexto
     public Dictionary<int, string> Processos { get; } = new();
     public List<ConexaoTcp> Conexoes { get; }
     public HashSet<int> PortasEscutando { get; }
+
+    /// <summary>Preenchidos pela atualização de dispositivos (tabela ARP e adaptadores de rede).</summary>
+    public List<EntradaArp> Arp { get; set; } = new();
+    public List<Sentinela.Varredura.DescobertaRede.Interface> Interfaces { get; set; } = new();
 
     private readonly Dictionary<int, string?> _caminhos = new();
     private readonly Dictionary<string, bool> _assinados = new(StringComparer.OrdinalIgnoreCase);

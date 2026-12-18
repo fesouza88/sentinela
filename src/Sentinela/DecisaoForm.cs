@@ -19,9 +19,20 @@ public enum Escolha
 public sealed class DecisaoForm : Form
 {
     public Escolha Escolha { get; private set; } = Escolha.Depois;
+    public Pedido Pedido { get; }
+    public bool DecididoRemotamente { get; private set; }
+
+    /// <summary>Fecha a janela com a decisão tomada pelo celular.</summary>
+    public void Decidir(Escolha escolha)
+    {
+        Escolha = escolha;
+        DecididoRemotamente = true;
+        Close();
+    }
 
     public DecisaoForm(Pedido pedido, int naFila, int duracaoHoras)
     {
+        Pedido = pedido;
         var a = pedido.Achado;
         Text = "Sentinela";
         Icon = Icones.Principal;

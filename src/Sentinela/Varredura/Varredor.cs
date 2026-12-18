@@ -25,6 +25,8 @@ internal static class Varredor
         Rodar(todos, "eventos de login", () => VarreduraEventos.Executar(ctx, config.HorasEventos));
         Rodar(todos, "histórico do AnyDesk/TeamViewer", () => VarreduraHistoricoRemoto.Executar(ctx));
         Rodar(todos, "configurações do Windows", () => VarreduraConfiguracao.Executar(ctx));
+        Rodar(todos, "câmera e microfone", () => VarreduraCameraMicrofone.Executar(ctx));
+        Rodar(todos, "ataque homem no meio", () => VarreduraHomemNoMeio.Executar(ctx));
         Rodar(todos, "inicialização e serviços", () => VarreduraPersistencia.Executar(ctx));
 
         var visiveis = todos.Where(a => !config.EhConfiavel(a)).ToList();

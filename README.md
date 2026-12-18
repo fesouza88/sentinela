@@ -36,6 +36,28 @@ O Sentinela lê `connection_trace.txt` / `ad_svc.trace` (AnyDesk) e `Connections
 (TeamViewer): conexão aceita nos últimos minutos abre a janela **Encerrar agora** ou
 **Fui eu / confio neste ID**; tentativas recusadas aparecem como atenção.
 
+## Alertas no celular (Telegram)
+
+Botão **📱 Celular...**: crie um bot no @BotFather, cole o token, mande /start para o bot e clique em **Conectar**.
+- Alertas chegam no celular; bloqueios e acessos por AnyDesk/TeamViewer vêm com **botões**
+  (Manter bloqueado, Bloquear para sempre, Permitir, Encerrar AnyDesk, Liberar dispositivo...).
+  Decidir no celular fecha a janela no PC, e vice-versa.
+- Comandos: `/status`, `/verificar`, `/bloqueios`.
+- Avisa se o Sentinela for encerrado.
+- Funciona por *long polling*: sem servidor e sem porta aberta. O token fica criptografado (DPAPI).
+
+## Câmera e microfone
+
+Lê o registro de uso de câmera/microfone do Windows (`CapabilityAccessManager\ConsentStore`) de todos os
+usuários logados. **Alerta** se estiver em uso agora por programa suspeito (sem assinatura digital, em pasta
+temporária/AppData/Downloads, ferramenta de acesso remoto ou já apagado); atenção para qualquer uso atual.
+
+## Ataque "homem no meio" (ARP spoofing)
+
+Memoriza o MAC do roteador. Se mudar, **alerta**; se o novo MAC pertencer a outro aparelho da rede, aponta qual é o
+impostor. Ações: **Fixar o MAC original do roteador neste PC** (entrada ARP estática até reiniciar) ou
+**Marcar como confiável** para aceitar um roteador novo.
+
 ## Dispositivos na rede
 
 Aba que lista os aparelhos da rede local (tabela ARP + varredura por ping da sub-rede + nome por DNS reverso),

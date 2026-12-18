@@ -91,6 +91,21 @@ internal static class Acoes
         catch (Exception ex) { return ex.Message; }
     }
 
+    /// <summary>
+    /// Grava o MAC verdadeiro do roteador como entrada fixa (até reiniciar o PC):
+    /// o ARP spoofing deixa de funcionar contra este computador.
+    /// </summary>
+    public static string? FixarArp(string interfaceNome, string ip, string mac)
+    {
+        try
+        {
+            Executar("netsh.exe", "interface", "ipv4", "delete", "neighbors", interfaceNome, ip);
+            var r = Executar("netsh.exe", "interface", "ipv4", "add", "neighbors", interfaceNome, ip, mac, "store=active");
+            return r.Codigo == 0 ? null : r.Saida;
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
     // ---------------------------------------------------- Processo
 
     public static string? EncerrarProcesso(int pid)

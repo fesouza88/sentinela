@@ -3,12 +3,6 @@ namespace Sentinela.Varredura;
 /// <summary>Portas de acesso remoto abertas, conexões de entrada e programas suspeitos conectados.</summary>
 internal static class VarreduraConexoes
 {
-    private static readonly string[] PastasIncomuns =
-    {
-        @"\appdata\local\temp\", @"\windows\temp\", @"\downloads\", @"\users\public\",
-        @"\appdata\roaming\", @"\programdata\", @"\$recycle.bin\", @"\perflogs\"
-    };
-
     public static IEnumerable<Achado> Executar(Contexto ctx)
     {
         // 1) Portas esperando conexões
@@ -70,7 +64,7 @@ internal static class VarreduraConexoes
             string? caminho = ctx.CaminhoDe(g.Key);
             if (caminho is null) continue;
             string min = caminho.ToLowerInvariant();
-            if (!PastasIncomuns.Any(min.Contains)) continue;
+            if (!Rede.EmPastaIncomum(caminho)) continue;
             if (ctx.TemAssinatura(caminho)) continue;
 
             var destinos = g.Select(c => $"{Rede.Normalizar(c.Remoto)}:{c.PortaRemota}").Distinct().Take(5);

@@ -185,6 +185,8 @@ internal static class GerenciadorDispositivos
         }
 
         var vizinhos = DescobertaRede.LerVizinhos(interfaces);
+        ctx.Interfaces = interfaces;
+        try { ctx.Arp = Nativo.ListarArp(); } catch { }
         var gateways = interfaces.Select(i => i.Gateway?.ToString()).Where(g => g is not null).ToHashSet();
         var meusIps = interfaces.Select(i => i.Ip.ToString()).ToHashSet();
 
