@@ -137,3 +137,11 @@ dotnet publish src/Sentinela/Sentinela.csproj -c Release -r win-x64 --self-conta
   (exceto Assistência Rápida/Remota, que só rodam durante uma sessão).
 - Para ver tentativas de login, a auditoria de logon precisa estar ligada (padrão no Windows 10/11).
   Para conferir: `auditpol /get /subcategory:"Logon"` (deve mostrar Êxito e Falha).
+
+## Licença e créditos
+
+Código sob a licença **MIT** (arquivo `LICENSE`).
+
+- Base de fabricantes por MAC: registro público IEEE OUI, obtido do pacote npm
+  [`oui-data`](https://github.com/silverwind/oui-data) (© silverwind, licença BSD-2-Clause).
+- Ícone do cão de guarda: desenho original do projeto (`arte/`).
