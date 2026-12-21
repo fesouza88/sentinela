@@ -84,6 +84,9 @@ public sealed class AbaDispositivos : UserControl
     private ContextMenuStrip MontarMenu()
     {
         var menu = new ContextMenuStrip();
+        var investigar = menu.Items.Add("🔎 Investigar este dispositivo...", null, (_, _) => Investigar());
+        investigar.Font = new Font(menu.Font, FontStyle.Bold);
+        menu.Items.Add(new ToolStripSeparator());
         var bloquear = menu.Items.Add("Bloquear acesso deste dispositivo a este PC", null, (_, _) => Bloquear(true));
         var liberar = menu.Items.Add("Liberar acesso", null, (_, _) => Bloquear(false));
         menu.Items.Add(new ToolStripSeparator());
@@ -102,6 +105,7 @@ public sealed class AbaDispositivos : UserControl
         {
             var ds = Selecionados();
             if (ds.Count == 0) { e.Cancel = true; return; }
+            investigar.Enabled = ds.Count == 1;
             bloquear.Visible = ds.Any(d => !d.Bloqueado);
             bloquear.Enabled = ds.Any(d => !d.Bloqueado && !d.EhRoteador);
             liberar.Visible = ds.Any(d => d.Bloqueado);
@@ -221,6 +225,14 @@ public sealed class AbaDispositivos : UserControl
             }
             _cfg.Salvar();
         }
+        Recarregar();
+    }
+
+    private void Investigar()
+    {
+        var ds = Selecionados();
+        if (ds.Count != 1) return;
+        using (var f = new InvestigacaoForm(_cfg, ds[0])) f.ShowDialog(this);
         Recarregar();
     }
 

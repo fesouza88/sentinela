@@ -93,6 +93,10 @@ com fabricante pelo MAC (base IEEE OUI embutida, via pacote npm `oui-data`).
 - Na primeira varredura, tudo que já está na rede vira "conhecido". Depois disso, aparelhos novos
   geram aviso e, se **Bloquear dispositivos novos automaticamente** estiver ligado, são bloqueados
   e abre a janela **Manter bloqueado / Liberar**.
+- **🔎 Investigar** (botão direito no aparelho): pergunta ARP direta (diz com certeza se está na rede agora), ping/TTL,
+  nomes por DNS, NetBIOS e mDNS/Bonjour (inclusive serviços como AirPlay e Chromecast), modelo via UPnP, 28 portas
+  reveladoras e título da página web. Junta tudo num **palpite com nível de confiança** e aponta riscos
+  (Telnet, ADB, câmera com página de login...). "Usar como nome" já marca o aparelho como conhecido.
 - O roteador nunca é bloqueado. Celulares com "MAC privado" aparecem como tal (o fabricante não é identificável).
 
 ## Como usar

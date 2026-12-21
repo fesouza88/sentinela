@@ -39,7 +39,7 @@ internal static class VarreduraFerramentas
                 Categoria = "Ferramenta remota",
                 Titulo = sessao
                     ? $"{ferramenta} em uso: há uma sessão de ajuda remota aberta agora"
-                    : $"{ferramenta} está em execução",
+                    : $"{ferramenta} está em execução" + (Conhecidos.Notas.TryGetValue(ferramenta, out var nota) ? $" — {nota}" : ""),
                 Detalhe = $"Processos: {string.Join(", ", nomes)} (PID {string.Join(", ", pids)})\n" +
                           $"Caminho: {caminho ?? "?"}\n{conexoes}",
                 Chave = $"ferramenta:{ferramenta}",
@@ -70,9 +70,10 @@ internal static class VarreduraFerramentas
                 {
                     Gravidade = rodando ? Gravidade.Atencao : Gravidade.Info,
                     Categoria = "Ferramenta remota",
-                    Titulo = rodando
+                    Titulo = (rodando
                         ? $"Serviço do {achou.Ferramenta} está rodando"
-                        : $"{achou.Ferramenta} está instalado como serviço (parado)",
+                        : $"{achou.Ferramenta} está instalado como serviço (parado)")
+                        + (Conhecidos.Notas.TryGetValue(achou.Ferramenta, out var notaSvc) ? $" — {notaSvc}" : ""),
                     Detalhe = $"Serviço: {svc.DisplayName} ({svc.ServiceName})\n" +
                               "Se você não instalou essa ferramenta, desinstale-a pelo Painel de Controle.",
                     Chave = $"servico-ferramenta:{svc.ServiceName}",

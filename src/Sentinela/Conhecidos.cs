@@ -54,7 +54,9 @@ internal static class Conhecidos
         ["nxservice"] = "NoMachine",
         ["nxserver"] = "NoMachine",
         ["nxnode"] = "NoMachine",
-        ["rserver3"] = "Radmin",
+        ["rserver3"] = "Radmin (controle remoto)",
+        ["rvcontrolsvc"] = "Radmin VPN",
+        ["radminvpn"] = "Radmin VPN",
         ["remotepcservice"] = "RemotePC",
         ["remotepc"] = "RemotePC",
         ["getscreen"] = "Getscreen.me",
@@ -75,8 +77,18 @@ internal static class Conhecidos
         ("vncserver", "RealVNC"), ("screenconnect", "ScreenConnect"), ("splashtop", "Splashtop"),
         ("logmein", "LogMeIn"), ("supremo", "Supremo"), ("dwagent", "DWService"),
         ("mesh agent", "MeshCentral"), ("ateraagent", "Atera"), ("ultraviewer", "UltraViewer"),
-        ("nomachine", "NoMachine"), ("radmin", "Radmin"), ("remotepc", "RemotePC"),
+        ("nomachine", "NoMachine"),
+        // Radmin VPN (rede virtual estilo Hamachi) vem ANTES do Radmin de controle remoto
+        ("rvcontrolsvc", "Radmin VPN"), ("radmin vpn", "Radmin VPN"), ("radmin", "Radmin (controle remoto)"), ("remotepc", "RemotePC"),
         ("zoho assist", "Zoho Assist"), ("ammyy", "Ammyy Admin"),
+    };
+
+    /// <summary>Explicação curta das ferramentas que não são "controle da tela".</summary>
+    public static readonly Dictionary<string, string> Notas = new()
+    {
+        ["Radmin VPN"] = "rede virtual estilo Hamachi (não dá controle da tela, mas coloca este PC numa rede com os outros participantes)",
+        ["Parsec"] = "streaming de jogos (dá controle da tela durante a sessão)",
+        ["Remoto (seu app)"] = "seu próprio app de acesso remoto",
     };
 
     /// <summary>Portas TCP usadas para receber acesso remoto.</summary>
