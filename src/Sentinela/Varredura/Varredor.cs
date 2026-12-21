@@ -30,6 +30,7 @@ internal static class Varredor
         Rodar(todos, "portas abertas no roteador", () => VarreduraUpnp.Executar(ctx, varrerRede));
         Rodar(todos, "sinais de invasão no Windows", () => VarreduraIntegridade.Executar(ctx, varrerRede));
         Rodar(todos, "atualizações pendentes", () => VarreduraAtualizacoes.Executar(ctx));
+        Rodar(todos, "extensões do navegador", () => VarreduraExtensoes.Executar(ctx, varrerRede));
         Rodar(todos, "autoproteção", () => AutoProtecao(config));
         Rodar(todos, "inicialização e serviços", () => VarreduraPersistencia.Executar(ctx));
 

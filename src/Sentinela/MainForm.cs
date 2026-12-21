@@ -24,7 +24,9 @@ public sealed class MainForm : Form
     private readonly AbaBlindagem _abaBlindagem;
     private VigiaAusencia? _vigia;
     private readonly GuardiaoIscas _iscas = new();
-    private readonly List<Achado> _achadosRansom = new();
+    private readonly PortasIsca _portasIsca = new();
+    private readonly System.Windows.Forms.Timer _timerResumo = new() { Interval = 3 * 60_000 };
+    private readonly List<Achado> _achadosEventos = new();
     private readonly AbaAtualizacoes _abaAtualizacoes;
     private readonly System.Windows.Forms.Timer _timerAtualizacoesProgramas = new() { Interval = 2 * 60_000 };
     private readonly List<Achado> _achadosFora = new();
@@ -127,6 +129,19 @@ public sealed class MainForm : Form
         };
         _timerAtualizacoesProgramas.Start();
 
+        _portasIsca.Tocada += (ip, porta, servico, recebido) =>
+        {
+            try { BeginInvoke(new Action(() => PortaIscaTocada(ip, porta, servico, recebido))); } catch { }
+        };
+        if (_config.PortasIscaAtivas) _ = Task.Run(() => { try { _portasIsca.Iniciar(); } catch { } });
+
+        _timerResumo.Tick += async (_, _) =>
+        {
+            _timerResumo.Interval = 60 * 60_000; // confere a cada hora
+            await TalvezEnviarResumoAsync();
+        };
+        _timerResumo.Start();
+
         _vigia = new VigiaAusencia(this);
         _vigia.Evento += EventoFora;
         _btnFora.ToolTipText = "Ligue quando sair de perto do PC: qualquer uso (desbloqueio, senha errada, teclado/mouse, USB) vira alerta com foto";
@@ -213,6 +228,25 @@ public sealed class MainForm : Form
             lock (_config) { _config.EncerrarRansomwareSozinho = matar.Checked; _config.Salvar(); }
         };
         mais.DropDownItems.Add(matar);
+        var portas = new ToolStripMenuItem("Portas-isca na rede (pega aparelhos varrendo a rede)") { CheckOnClick = true, Checked = _config.PortasIscaAtivas };
+        portas.Click += (_, _) =>
+        {
+            if (!portas.Checked && !ExigirSenha("desligar as portas-isca")) { portas.Checked = true; return; }
+            lock (_config) { _config.PortasIscaAtivas = portas.Checked; _config.Salvar(); }
+            if (portas.Checked) _ = Task.Run(() => _portasIsca.Iniciar());
+            else { _portasIsca.Parar(); _ = Task.Run(PortasIsca.RemoverRegra); }
+        };
+        mais.DropDownItems.Add(portas);
+        var bloqIsca = new ToolStripMenuItem("Bloquear sozinho quem tocar nas portas-isca") { CheckOnClick = true, Checked = _config.BloquearQuemTocarIsca };
+        bloqIsca.Click += (_, _) => { lock (_config) { _config.BloquearQuemTocarIsca = bloqIsca.Checked; _config.Salvar(); } };
+        mais.DropDownItems.Add(bloqIsca);
+        mais.DropDownItems.Add("Ver portas-isca abertas", null, (_, _) =>
+            MessageBox.Show(this, _portasIsca.Abertas.Count == 0 ? "Nenhuma porta-isca aberta (desligado ou todas as portas já estão em uso por programas seus)." :
+                "Portas falsas abertas só para a rede local:\n\n" + string.Join("\n", _portasIsca.Abertas.Select(a => $"• {a.Porta} — {a.Servico}")) +
+                "\n\nNenhum aparelho legítimo usa essas portas. Quem tocar nelas está varrendo a sua rede.", "Portas-isca"));
+        var resumo = new ToolStripMenuItem("Resumo semanal no celular (domingo, 19 h)") { CheckOnClick = true, Checked = _config.ResumoSemanal };
+        resumo.Click += (_, _) => { lock (_config) { _config.ResumoSemanal = resumo.Checked; _config.Salvar(); } };
+        mais.DropDownItems.Add(resumo);
         mais.DropDownItems.Add("Ver onde estão os arquivos-isca", null, (_, _) =>
             MessageBox.Show(this, _iscas.Quantidade == 0 ? "Nenhuma isca criada." :
                 "Arquivos ocultos (não abra, não apague, não mova):\n\n" + string.Join("\n", _iscas.Caminhos) +
@@ -308,6 +342,7 @@ public sealed class MainForm : Form
         {
             if (Selecionado() is { Ferramenta: not null } sel) AplicarEscolha(Escolha.EncerrarFerramenta, new Pedido(TipoPedido.AcessoPorFerramenta, sel));
         });
+        var abrirExt = menu.Items.Add("Abrir as extensões no navegador", null, (_, _) => AbrirExtensao());
         var fixarArp = menu.Items.Add("Fixar o MAC original do roteador neste PC", null, (_, _) => FixarArpSelecionado());
         menu.Items.Add(new ToolStripSeparator());
         var dispensar = menu.Items.Add("✔ Já vi — dispensar este alerta", null, (_, _) => { if (Selecionado() is { } x) Dispensar(new[] { x }); });
@@ -326,6 +361,7 @@ public sealed class MainForm : Form
             desbloquear.Visible = a.Ip is not null && bloqueado;
             encerrarFerr.Visible = a.Ferramenta is not null;
             fixarArp.Visible = a.MacOriginal is not null && a.Interface is not null;
+            abrirExt.Visible = a.Abrir is not null;
             dispensar.Visible = EhDispensavel(a);
             dispensarTodos.Visible = _achadosFora.Count > 1 && _achadosFora.Contains(a);
         };
@@ -380,7 +416,7 @@ public sealed class MainForm : Form
                 if (!confiavel) _achados.Insert(0, _achadoEncerramento);
             }
             _achados.InsertRange(0, _achadosFora);
-            _achados.InsertRange(0, _achadosRansom);
+            _achados.InsertRange(0, _achadosEventos);
             if (_config.IscasAtivas) _ = Task.Run(() => { try { _iscas.ConferirTodas(); } catch { } });
             Guarda.SinalDeVida(_inicio);
             PreencherLista();
@@ -781,6 +817,7 @@ public sealed class MainForm : Form
                 "Aceitar estado atual", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         VarreduraPersistencia.RedefinirLinhaBase();
         VarreduraIntegridade.RedefinirLinhaBase();
+        VarreduraExtensoes.AceitarAtuais();
         _ = VerificarAsync(manual: true, varrerRede: true);
     }
 
@@ -1044,6 +1081,11 @@ public sealed class MainForm : Form
                 await bot.EnviarAsync(ResumoTelegram());
                 break;
 
+            case "/resumo":
+                await bot.EnviarAsync("📊 Montando o resumo...");
+                await bot.EnviarAsync(await Task.Run(() => ResumoSemanal.Montar(_config, _achados.ToList(), _status.Text)));
+                break;
+
             case "/bloquear":
             {
                 string? erro = Acoes.BloquearPc();
@@ -1109,7 +1151,7 @@ public sealed class MainForm : Form
 
             default:
                 await bot.EnviarAsync("🐕 <b>Sentinela</b> — " + TelegramBot.Html(Environment.MachineName) + "\n\n" +
-                                      "/status — situação agora\n/verificar — fazer uma verificação\n/fora — saí de perto do PC (vigiar)\n/voltei — desligar o modo fora\n/limpar — dispensar os alertas do modo fora\n/bloquear — bloquear a tela do PC agora\n/desligar · /reiniciar — com confirmação (/cancelar desiste)\n/bloqueios — IPs e dispositivos bloqueados\n/atualizar — instalar a versão mais nova");
+                                      "/status — situação agora\n/verificar — fazer uma verificação\n/fora — saí de perto do PC (vigiar)\n/voltei — desligar o modo fora\n/limpar — dispensar os alertas do modo fora\n/bloquear — bloquear a tela do PC agora\n/resumo — resumo dos últimos 7 dias\n/desligar · /reiniciar — com confirmação (/cancelar desiste)\n/bloqueios — IPs e dispositivos bloqueados\n/atualizar — instalar a versão mais nova");
                 break;
         }
     }
@@ -1128,6 +1170,121 @@ public sealed class MainForm : Form
         foreach (var a in alertas.Concat(atencoes).Take(8))
             sb.Append($"\n{Emoji(a)} {TelegramBot.Html(a.Titulo)}");
         return sb.ToString();
+    }
+
+    // ================================================================ Extensões, portas-isca e resumo
+
+    private void AbrirExtensao()
+    {
+        if (Selecionado() is not { Abrir: string abrir }) return;
+        var p = abrir.Split('|');
+        string url = p[0] switch
+        {
+            "msedge" => $"edge://extensions/?id={p[1]}",
+            "brave" => $"brave://extensions/?id={p[1]}",
+            "opera" => "opera://extensions",
+            "vivaldi" => $"vivaldi://extensions/?id={p[1]}",
+            "firefox" => "about:addons",
+            _ => $"chrome://extensions/?id={p[1]}"
+        };
+        // Não abre o navegador daqui: ele herdaria o modo administrador do Sentinela (inseguro)
+        try { Clipboard.SetText(url); } catch { }
+        MessageBox.Show(this, $"Endereço copiado:\n\n{url}\n\nAbra o navegador, cole na barra de endereço (Ctrl+V) e aperte Enter. " +
+                              "Lá dá para ver as permissões e remover a extensão.", "Extensão", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void PortaIscaTocada(System.Net.IPAddress ip, int porta, string servico, string recebido)
+    {
+        string ipTexto = ip.ToString();
+        string? mac = null;
+        try { mac = Nativo.ListarArp().FirstOrDefault(e => e.Ip.Equals(ip))?.Mac; } catch { }
+
+        Dispositivo? d;
+        bool permitido, roteador;
+        lock (_config)
+        {
+            d = mac is null ? _config.Dispositivos.FirstOrDefault(x => x.Ip == ipTexto) : _config.DispositivoPorMac(mac);
+            if (d is null && mac is not null)
+            {
+                d = new Dispositivo { Mac = mac, Ip = ipTexto, Fabricante = Fabricantes.Nome(mac), Conhecido = false };
+                _config.Dispositivos.Add(d);
+            }
+            permitido = _config.IpPermitido(ipTexto);
+            roteador = d?.EhRoteador == true || Varredura.DescobertaRede.Interfaces().Any(i => i.Gateway?.Equals(ip) == true);
+        }
+        string nome = d?.NomeExibicao ?? "Aparelho desconhecido";
+
+        var a = new Achado
+        {
+            Gravidade = permitido || roteador ? Gravidade.Atencao : Gravidade.Alerta,
+            Categoria = "Porta-isca",
+            Titulo = $"{nome} ({ipTexto}) tentou entrar na porta-isca {porta} ({servico})",
+            Detalhe = $"Aparelho: {nome}\nIP: {ipTexto}   MAC: {mac ?? "?"}   Fabricante: {d?.Fabricante ?? "?"}\n" +
+                      (recebido.Length > 0 ? $"O que ele mandou: \"{recebido}\"\n" : "") +
+                      "Nenhum aparelho legítimo usa essa porta: quem tocou nela estava varrendo a rede em busca de algo para invadir.\n" +
+                      "Possíveis causas: aparelho infectado (câmera, TV box, celular), alguém estranho no seu Wi-Fi — " +
+                      "ou você mesmo usando um app de varredura (Fing, Advanced IP Scanner). Nesse caso, libere.\n" +
+                      "Se não reconhece: troque a senha do Wi-Fi e restaure/atualize o aparelho.",
+            Chave = $"isca:{mac ?? ipTexto}",
+            Versao = DateTime.Now.ToString("yyyyMMddHHmm"),
+            Ip = ipTexto,
+            Mac = mac
+        };
+        lock (_config) if (_config.EhConfiavel(a)) return;
+
+        _jaAvisados.Add(a.ChaveAviso);
+        _achadosEventos.Insert(0, a);
+        _achados.Insert(0, a);
+        try { File.AppendAllText(Config.ArquivoHistorico, a + Environment.NewLine); } catch { }
+
+        bool bloquear;
+        lock (_config) bloquear = _config.BloquearQuemTocarIsca && !permitido && !roteador;
+        if (bloquear && d is not null)
+        {
+            AbaDispositivos.Aplicar(_config, new[] { d }, bloquear: true);
+            lock (_config) { d.Conhecido = false; _config.Salvar(); } // continua "desconhecido" até você decidir
+            Enfileirar(new List<Pedido> { new(TipoPedido.DispositivoBloqueado, a) });
+        }
+        else if (bloquear && Acoes.BloquearIp(ipTexto) is null)
+        {
+            lock (_config)
+            {
+                _config.Bloqueios.Add(new Bloqueio { Ip = ipTexto, Motivo = a.Titulo, Automatico = true,
+                    Expira = _config.DuracaoBloqueioHoras > 0 ? DateTime.Now.AddHours(_config.DuracaoBloqueioHoras) : null });
+                _config.Salvar();
+            }
+            Enfileirar(new List<Pedido> { new(TipoPedido.IpBloqueado, a) });
+        }
+        else EnviarTelegram(a);
+
+        PreencherLista();
+        _abaDispositivos.Recarregar();
+        AtualizarStatus();
+        _bandeja.ShowBalloonTip(8000, "Sentinela: porta-isca", a.Titulo, ToolTipIcon.Warning);
+    }
+
+    private async Task TalvezEnviarResumoAsync()
+    {
+        var bot = _telegram;
+        bool ativo;
+        DateTime? ultimo;
+        lock (_config) { ativo = _config.ResumoSemanal; ultimo = _config.UltimoResumo; }
+        if (bot is null || !ativo) return;
+        var agendado = ResumoSemanal.UltimoAgendado(DateTime.Now);
+        if (ultimo is DateTime u && u >= agendado) return;
+        if (ultimo is null && DateTime.Now - agendado > TimeSpan.FromDays(1))
+        {
+            // 1ª vez: não manda um resumo "atrasado" logo ao instalar; marca e espera o próximo domingo
+            lock (_config) { _config.UltimoResumo = DateTime.Now; _config.Salvar(); }
+            return;
+        }
+        try
+        {
+            string texto = await Task.Run(() => ResumoSemanal.Montar(_config, _achados.ToList(), _status.Text));
+            await bot.EnviarAsync(texto);
+            lock (_config) { _config.UltimoResumo = DateTime.Now; _config.Salvar(); }
+        }
+        catch { }
     }
 
     // ================================================================ Ransomware (arquivos-isca)
@@ -1157,7 +1314,7 @@ public sealed class MainForm : Form
             Pid = restantes.FirstOrDefault()?.Pid
         };
         _jaAvisados.Add(a.ChaveAviso);
-        _achadosRansom.Insert(0, a);
+        _achadosEventos.Insert(0, a);
         _achados.Insert(0, a);
         PreencherLista();
         AtualizarStatus();
@@ -1232,7 +1389,7 @@ public sealed class MainForm : Form
     }
 
     private bool EhDispensavel(Achado a) =>
-        _achadosFora.Contains(a) || _achadosRansom.Contains(a) || ReferenceEquals(a, _achadoEncerramento);
+        _achadosFora.Contains(a) || _achadosEventos.Contains(a) || ReferenceEquals(a, _achadoEncerramento);
 
     /// <summary>Tira da lista alertas de eventos que já aconteceram e você já viu (ficam no histórico).</summary>
     private void Dispensar(IList<Achado> itens, bool pedirSenha = true)
@@ -1243,7 +1400,7 @@ public sealed class MainForm : Form
         foreach (var a in alvo)
         {
             _achadosFora.Remove(a);
-            _achadosRansom.Remove(a);
+            _achadosEventos.Remove(a);
             _achados.Remove(a);
             if (ReferenceEquals(a, _achadoEncerramento)) _achadoEncerramento = null;
         }
@@ -1571,6 +1728,7 @@ public sealed class MainForm : Form
             _timer.Dispose();
             _vigia?.Dispose();
             _iscas.Dispose();
+            _portasIsca.Dispose();
             _bandeja.Dispose();
         }
         base.Dispose(disposing);

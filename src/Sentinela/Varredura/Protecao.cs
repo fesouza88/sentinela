@@ -53,6 +53,7 @@ internal static class Protecao
                     });
                     mudou = true;
                     pedidos.Add(new Pedido(TipoPedido.IpBloqueado, a));
+                    try { File.AppendAllText(Config.ArquivoHistorico, $"[{DateTime.Now:dd/MM/yyyy HH:mm:ss}] Bloqueado automaticamente: {ipTexto} — {a.Titulo}{Environment.NewLine}"); } catch { }
                 }
 
                 // A regra do firewall só barra conexões novas: derruba também o que já está aberto

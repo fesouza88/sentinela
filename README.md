@@ -104,6 +104,24 @@ Documentos, Área de Trabalho e Imagens. Ninguém mexe neles; se um for alterado
 - janela de emergência no PC + alerta no celular com botões **🛑 Encerrar**, **🔒 Bloquear** e **⏻ Desligar**.
 Mudanças só de atributo (OneDrive, antivírus) não disparam. "Foi alarme falso" recria as iscas.
 
+## Extensões de navegador
+
+Chrome, Edge, Brave, Vivaldi, Opera (todos os perfis) e Firefox. Avisa sobre **extensão nova**, extensão que **ganhou
+permissões** numa atualização (truque de extensões compradas por golpistas) e extensão **instalada fora da loja oficial**.
+Mostra o que ela pode fazer ("ler cookies", "ler e alterar todos os sites"...). Botão direito copia o endereço da página de
+extensões do navegador (o Sentinela não abre o navegador para não herdar o modo administrador).
+
+## Portas-isca na rede (honeypot)
+
+Abre portas falsas (FTP, Telnet, RDP, VNC, SQL Server, Winbox, DVR) **só para a rede local** e só se estiverem livres
+(não ocupa portas de serviços seus instalados). Quem se conectar está varrendo a rede: o aparelho é identificado pelo MAC,
+**bloqueado** e você decide depois (Manter bloqueado / Liberar). Registra até o que a pessoa digitou (ex.: "admin").
+
+## Resumo semanal
+
+Domingo às 19 h (ou na próxima vez que o PC ligar) chega no Telegram: alertas por categoria, IPs bloqueados, aparelhos
+novos, atualizações pendentes, pontos da Blindagem e alertas em aberto. `/resumo` gera na hora.
+
 ## Atualizações
 
 Aba que consulta o **Windows Update** (atualizações de segurança pendentes, dias sem atualizar) e o **winget**

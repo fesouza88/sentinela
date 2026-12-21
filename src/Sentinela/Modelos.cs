@@ -43,6 +43,9 @@ public sealed class Achado
     public string? MacOriginal { get; init; }
     public string? Interface { get; init; }
 
+    /// <summary>Extensão de navegador: "programa|id" para abrir a página de extensões.</summary>
+    public string? Abrir { get; init; }
+
     /// <summary>Nome da ferramenta (AnyDesk, TeamViewer...) quando houver.</summary>
     public string? Ferramenta { get; init; }
 
@@ -102,6 +105,10 @@ public sealed class Config
     public bool IscasAtivas { get; set; } = true;
     /// <summary>Encerra sozinho o programa que mexeu nas iscas quando a evidência é forte e ele não é assinado.</summary>
     public bool EncerrarRansomwareSozinho { get; set; } = true;
+    public bool PortasIscaAtivas { get; set; } = true;
+    public bool BloquearQuemTocarIsca { get; set; } = true;
+    public bool ResumoSemanal { get; set; } = true;
+    public DateTime? UltimoResumo { get; set; }
     public string? VersaoJaAvisada { get; set; }
 
     // ---------------------------------------------- Telegram
