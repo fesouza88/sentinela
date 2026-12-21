@@ -89,6 +89,11 @@ celular, **sem balão na tela** para não alertar quem está mexendo:
 
 Com **foto do intruso** ligada (Mais), a webcam tira uma foto (salva em `%AppData%\Sentinela\fotos` e enviada ao Telegram).
 Desligar o modo no PC exige a senha de proteção. O modo continua ativo se o PC reiniciar.
+Ao detectar uso, o PC é **bloqueado sozinho** (depois da foto) — opção em Mais. Os alertas no celular vêm com
+botões **🔒 Bloquear o PC agora** e **🏠 Fui eu**.
+
+Comandos de controle pelo Telegram: `/bloquear` (bloqueia a tela, como Win+L), `/desligar` e `/reiniciar`
+(com botão de confirmação e 30 s para `/cancelar`).
 
 ## Blindagem
 

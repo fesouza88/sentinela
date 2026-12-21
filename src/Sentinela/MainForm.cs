@@ -170,6 +170,13 @@ public sealed class MainForm : Form
         var foto = new ToolStripMenuItem("Tirar foto do intruso pela webcam (modo Estou fora)") { CheckOnClick = true, Checked = _config.FotoDoIntruso };
         foto.Click += (_, _) => { lock (_config) { _config.FotoDoIntruso = foto.Checked; _config.Salvar(); } };
         mais.DropDownItems.Add(foto);
+        var autoBloq = new ToolStripMenuItem("Bloquear o PC sozinho ao detectar uso (modo Estou fora)") { CheckOnClick = true, Checked = _config.BloquearAoDetectar };
+        autoBloq.Click += (_, _) =>
+        {
+            if (!autoBloq.Checked && !ExigirSenha("desligar o bloqueio automático do PC")) { autoBloq.Checked = true; return; }
+            lock (_config) { _config.BloquearAoDetectar = autoBloq.Checked; _config.Salvar(); }
+        };
+        mais.DropDownItems.Add(autoBloq);
         mais.DropDownItems.Add("Abrir pasta de fotos do intruso", null, (_, _) => AbrirArquivo(PastaFotos));
         mais.DropDownItems.Add("Abrir histórico de alertas", null, (_, _) => AbrirArquivo(Config.ArquivoHistorico));
         mais.DropDownItems.Add("Abrir pasta de dados", null, (_, _) => AbrirArquivo(Config.Pasta));
@@ -925,6 +932,24 @@ public sealed class MainForm : Form
         if (u.CallbackId is not null)
         {
             if (u.Dados == "teste") { await bot.ResponderBotaoAsync(u.CallbackId, "Funcionando! 🐕"); return; }
+            if (u.Dados?.StartsWith("acao:") == true)
+            {
+                string resposta = u.Dados switch
+                {
+                    "acao:bloquear" => Acoes.BloquearPc() is { } e1 ? "Não consegui bloquear: " + e1 : "🔒 PC bloqueado",
+                    "acao:desligar" => Acoes.Desligar(reiniciar: false) is { } e2 ? "Erro: " + e2 : "⏻ Desligando em 30 s (/cancelar para desistir)",
+                    "acao:reiniciar" => Acoes.Desligar(reiniciar: true) is { } e3 ? "Erro: " + e3 : "🔄 Reiniciando em 30 s (/cancelar para desistir)",
+                    "acao:voltei" => DesligarFora(remoto: true) ? "🏠 Modo \"Estou fora\" desligado" : "",
+                    "acao:nao" => "Cancelado",
+                    _ => "?"
+                };
+                await bot.ResponderBotaoAsync(u.CallbackId, resposta);
+                if (u.MensagemId is long m && u.Dados is "acao:desligar" or "acao:reiniciar" or "acao:nao")
+                    await bot.EditarAsync(m, TelegramBot.Html(resposta));
+                else await bot.EnviarAsync(TelegramBot.Html(resposta) + $" — {TelegramBot.Html(Environment.MachineName)} às {DateTime.Now:HH:mm:ss}");
+                try { File.AppendAllText(Config.ArquivoHistorico, $"[{DateTime.Now:dd/MM/yyyy HH:mm:ss}] Celular: {u.Dados} → {resposta}{Environment.NewLine}"); } catch { }
+                return;
+            }
             var partes = (u.Dados ?? "").Split(':');
             if (partes.Length != 3 || partes[0] != "p" || !int.TryParse(partes[2], out int n)
                 || !_pedidosTelegram.TryGetValue(partes[1], out var info))
@@ -972,6 +997,29 @@ public sealed class MainForm : Form
                 await bot.EnviarAsync(ResumoTelegram());
                 break;
 
+            case "/bloquear":
+            {
+                string? erro = Acoes.BloquearPc();
+                await bot.EnviarAsync(erro is null ? $"🔒 PC {TelegramBot.Html(Environment.MachineName)} bloqueado às {DateTime.Now:HH:mm:ss}."
+                                                   : "Não consegui bloquear: " + TelegramBot.Html(erro));
+                try { File.AppendAllText(Config.ArquivoHistorico, $"[{DateTime.Now:dd/MM/yyyy HH:mm:ss}] PC bloqueado pelo celular{Environment.NewLine}"); } catch { }
+                break;
+            }
+
+            case "/desligar":
+            case "/reiniciar":
+            {
+                bool rein = cmd == "/reiniciar";
+                await bot.EnviarAsync($"{(rein ? "🔄 Reiniciar" : "⏻ Desligar")} o PC <b>{TelegramBot.Html(Environment.MachineName)}</b>?\n" +
+                                      "Programas abertos serão fechados (o que não foi salvo se perde).",
+                    new[] { new[] { (rein ? "🔄 Sim, reiniciar" : "⏻ Sim, desligar", rein ? "acao:reiniciar" : "acao:desligar"), ("Não", "acao:nao") } });
+                break;
+            }
+
+            case "/cancelar":
+                await bot.EnviarAsync(Acoes.CancelarDesligamento() is { } e4 ? "Nada para cancelar: " + TelegramBot.Html(e4) : "✅ Desligamento/reinício cancelado.");
+                break;
+
             case "/fora":
                 LigarFora(TimeSpan.Zero, remoto: true);
                 await bot.EnviarAsync("🚪 <b>Modo \"Estou fora\" ligado</b> em " + TelegramBot.Html(Environment.MachineName) +
@@ -1014,7 +1062,7 @@ public sealed class MainForm : Form
 
             default:
                 await bot.EnviarAsync("🐕 <b>Sentinela</b> — " + TelegramBot.Html(Environment.MachineName) + "\n\n" +
-                                      "/status — situação agora\n/verificar — fazer uma verificação\n/fora — saí de perto do PC (vigiar)\n/voltei — desligar o modo fora\n/limpar — dispensar os alertas do modo fora\n/bloqueios — IPs e dispositivos bloqueados\n/atualizar — instalar a versão mais nova");
+                                      "/status — situação agora\n/verificar — fazer uma verificação\n/fora — saí de perto do PC (vigiar)\n/voltei — desligar o modo fora\n/limpar — dispensar os alertas do modo fora\n/bloquear — bloquear a tela do PC agora\n/desligar · /reiniciar — com confirmação (/cancelar desiste)\n/bloqueios — IPs e dispositivos bloqueados\n/atualizar — instalar a versão mais nova");
                 break;
         }
     }
@@ -1120,11 +1168,28 @@ public sealed class MainForm : Form
         PreencherLista();
         AtualizarStatus();
         try { File.AppendAllText(Config.ArquivoHistorico, a + Environment.NewLine); } catch { }
-        EnviarTelegram(a);
 
-        bool tirar;
-        lock (_config) tirar = _config.FotoDoIntruso;
-        if (foto && tirar) _ = FotografarAsync(titulo);
+        bool tirar, bloquear;
+        lock (_config) { tirar = _config.FotoDoIntruso; bloquear = _config.BloquearAoDetectar; }
+
+        // Foto primeiro (a tela ainda mostra o que a pessoa estava fazendo), depois tranca
+        var fotoTarefa = foto && tirar ? FotografarAsync(titulo) : Task.CompletedTask;
+        bool trancou = false;
+        if (bloquear && foto)
+        {
+            _ = fotoTarefa.ContinueWith(_ => BeginInvoke(new Action(() => Acoes.BloquearPc())));
+            trancou = true;
+        }
+
+        var bot = _telegram;
+        if (bot is not null)
+        {
+            string texto = MensagemDe(a) + (trancou ? "\n\n🔒 <b>O PC foi bloqueado automaticamente.</b>" : "");
+            var botoes = trancou
+                ? new[] { new[] { ("🏠 Fui eu — /voltei", "acao:voltei") } }
+                : new[] { new[] { ("🔒 Bloquear o PC agora", "acao:bloquear") }, new[] { ("🏠 Fui eu — /voltei", "acao:voltei") } };
+            _ = Task.Run(async () => { try { await bot.EnviarAsync(texto, botoes); } catch { } });
+        }
     }
 
     private async Task FotografarAsync(string motivo)

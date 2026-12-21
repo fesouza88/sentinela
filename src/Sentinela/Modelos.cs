@@ -95,6 +95,8 @@ public sealed class Config
     public bool ModoFora { get; set; }
     public DateTime? ModoForaDesde { get; set; }
     public bool FotoDoIntruso { get; set; } = true;
+    /// <summary>No modo "Estou fora", bloqueia a tela sozinho ao detectar alguém usando o PC.</summary>
+    public bool BloquearAoDetectar { get; set; } = true;
     public string? VersaoJaAvisada { get; set; }
 
     // ---------------------------------------------- Telegram

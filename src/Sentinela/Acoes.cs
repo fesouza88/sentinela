@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Net;
 
@@ -104,6 +105,29 @@ internal static class Acoes
             return r.Codigo == 0 ? null : r.Saida;
         }
         catch (Exception ex) { return ex.Message; }
+    }
+
+    // ---------------------------------------------------- Controle do PC (comandos do celular)
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool LockWorkStation();
+
+    /// <summary>Bloqueia a tela (o mesmo que Win+L). Para voltar, só com a senha/PIN do Windows.</summary>
+    public static string? BloquearPc() =>
+        LockWorkStation() ? null : $"o Windows recusou (erro {Marshal.GetLastWin32Error()})";
+
+    /// <summary>Desliga ou reinicia em 30 s (dá tempo de cancelar com /cancelar).</summary>
+    public static string? Desligar(bool reiniciar)
+    {
+        var r = Executar("shutdown.exe", reiniciar ? "/r" : "/s", "/t", "30",
+            "/c", $"{(reiniciar ? "Reiniciando" : "Desligando")} a pedido do celular (Sentinela).");
+        return r.Codigo == 0 ? null : r.Saida;
+    }
+
+    public static string? CancelarDesligamento()
+    {
+        var r = Executar("shutdown.exe", "/a");
+        return r.Codigo == 0 ? null : "não havia desligamento agendado";
     }
 
     // ---------------------------------------------------- Processo
