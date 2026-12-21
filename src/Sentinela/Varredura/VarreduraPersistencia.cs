@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace Sentinela.Varredura;
@@ -66,22 +67,60 @@ internal static class VarreduraPersistencia
         try { File.Delete(Config.ArquivoLinhaBase); } catch { }
     }
 
+    /// <summary>
+    /// Serviços "por usuário" do Windows ganham um sufixo aleatório a cada login (ex.: OneSyncSvc_9a081).
+    /// Tiramos o sufixo para não confundir com serviço novo.
+    /// </summary>
+    private static readonly Regex SufixoPorUsuario = new(@"_[0-9a-f]{4,8}(?= => )", RegexOptions.Compiled);
+
+    private static string Normalizar(string item) => SufixoPorUsuario.Replace(item, "");
+
     private static void Comparar(List<Achado> destino, List<string> antes, List<string> agora, string tipo, string titulo)
     {
-        var conhecidos = new HashSet<string>(antes, StringComparer.OrdinalIgnoreCase);
-        foreach (var item in agora.Where(i => !conhecidos.Contains(i)))
+        var conhecidos = new HashSet<string>(antes.Select(Normalizar), StringComparer.OrdinalIgnoreCase);
+        foreach (var item in agora.Select(Normalizar).Distinct(StringComparer.OrdinalIgnoreCase).Where(i => !conhecidos.Contains(i)))
         {
             string min = item.ToLowerInvariant();
             // Nome de processo só conta como executável ("anydesk.exe"), não como palavra solta
             bool ferramenta = Conhecidos.Servicos.Any(s => min.Contains(s.Trecho))
                               || Conhecidos.Processos.Keys.Any(k => min.Contains(k.ToLowerInvariant() + ".exe"));
+
+            // Quem é o executável? Do Windows ou assinado por empresa = baixo risco; sem assinatura = atenção
+            int seta = item.IndexOf(" => ", StringComparison.Ordinal);
+            string? exe = seta > 0 ? Assinatura.ExtrairExecutavel(item[(seta + 4)..]) : null;
+            string origem;
+            Gravidade grav;
+            if (exe is null || !File.Exists(exe))
+            {
+                origem = exe is null ? "executável não identificado" : $"o arquivo {exe} não existe";
+                grav = Gravidade.Atencao;
+            }
+            else if (Assinatura.DoWindows(exe))
+            {
+                origem = "componente do próprio Windows";
+                grav = Gravidade.Info;
+            }
+            else if (Assinatura.Verificar(exe) is { Valida: true } a)
+            {
+                origem = $"assinado digitalmente por {a.Editor ?? "empresa verificada"}";
+                grav = Gravidade.Info;
+            }
+            else
+            {
+                origem = Rede.EmPastaIncomum(exe) ? "SEM assinatura digital e em pasta incomum" : "sem assinatura digital válida";
+                grav = Gravidade.Atencao;
+            }
+            if (ferramenta) grav = Gravidade.Alerta;
+
             destino.Add(new Achado
             {
-                Gravidade = ferramenta ? Gravidade.Alerta : Gravidade.Atencao,
+                Gravidade = grav,
                 Categoria = "Persistência",
-                Titulo = $"{titulo}: {Resumir(item)}" + (ferramenta ? " (ferramenta de acesso remoto)" : ""),
-                Detalhe = item + "\nSe foi você que instalou, marque como confiável. " +
-                          "Se não reconhece, pesquise o nome antes de remover.",
+                Titulo = $"{titulo}: {Resumir(item)}" + (ferramenta ? " (ferramenta de acesso remoto)" : $" — {origem}"),
+                Detalhe = item + $"\nExecutável: {exe ?? "?"}\nOrigem: {origem}\n" +
+                          (grav == Gravidade.Info
+                              ? "Provavelmente instalado por uma atualização. Use \"Mais > Aceitar serviços/inicialização atuais\" para limpar a lista."
+                              : "Se foi você que instalou, marque como confiável. Se não reconhece, pesquise o nome antes de remover."),
                 Chave = $"persist:{tipo}:{item}"
             });
         }

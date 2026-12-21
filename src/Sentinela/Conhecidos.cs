@@ -151,6 +151,68 @@ internal static class Rede
     }
 }
 
+/// <summary>Quem assinou um executável, e se a assinatura é válida.</summary>
+internal static class Assinatura
+{
+    private static readonly Dictionary<string, (bool Valida, string? Editor)> Cache = new(StringComparer.OrdinalIgnoreCase);
+
+    public static (bool Valida, string? Editor) Verificar(string caminho)
+    {
+        lock (Cache)
+            if (Cache.TryGetValue(caminho, out var c)) return c;
+
+        bool valida = false;
+        string? editor = null;
+        try
+        {
+            if (File.Exists(caminho))
+            {
+                valida = Nativo.AssinaturaValida(caminho);
+                try
+                {
+                    using var cert = new X509Certificate2(X509Certificate.CreateFromSignedFile(caminho));
+                    editor = cert.GetNameInfo(X509NameType.SimpleName, false);
+                }
+                catch { /* sem assinatura embutida */ }
+            }
+        }
+        catch { }
+
+        lock (Cache) Cache[caminho] = (valida, editor);
+        return (valida, editor);
+    }
+
+    /// <summary>Arquivo do próprio Windows (pasta do sistema). Esses são assinados por catálogo, não no .exe.</summary>
+    public static bool DoWindows(string caminho)
+    {
+        string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string c = Path.GetFullPath(caminho);
+        return File.Exists(c) && (
+            c.StartsWith(Path.Combine(win, "System32") + "\\", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith(Path.Combine(win, "SysWOW64") + "\\", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith(Path.Combine(win, "WinSxS") + "\\", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Path.GetDirectoryName(c), win, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Extrai o caminho do .exe de uma linha de comando (ImagePath de serviço, chave Run...).</summary>
+    public static string? ExtrairExecutavel(string comando)
+    {
+        string c = Environment.ExpandEnvironmentVariables(comando.Trim());
+        string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (c.StartsWith(@"\??\")) c = c[4..];
+        if (c.StartsWith(@"\SystemRoot\", StringComparison.OrdinalIgnoreCase)) c = Path.Combine(win, c[12..]);
+        if (c.StartsWith("system32\\", StringComparison.OrdinalIgnoreCase)) c = Path.Combine(win, c);
+
+        if (c.StartsWith('"'))
+        {
+            int fim = c.IndexOf('"', 1);
+            return fim > 1 ? c[1..fim] : null;
+        }
+        int exe = c.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+        return exe > 0 ? c[..(exe + 4)] : c.Split(' ')[0];
+    }
+}
+
 /// <summary>Fotografia do sistema compartilhada entre as varreduras de uma rodada.</summary>
 internal sealed class Contexto
 {
@@ -164,7 +226,6 @@ internal sealed class Contexto
     public List<Sentinela.Varredura.DescobertaRede.Interface> Interfaces { get; set; } = new();
 
     private readonly Dictionary<int, string?> _caminhos = new();
-    private readonly Dictionary<string, bool> _assinados = new(StringComparer.OrdinalIgnoreCase);
 
     public Contexto(Config config)
     {
@@ -192,19 +253,9 @@ internal sealed class Contexto
         return c;
     }
 
-    /// <summary>Verifica se o executável tem assinatura digital (Authenticode).</summary>
-    public bool TemAssinatura(string caminho)
-    {
-        if (_assinados.TryGetValue(caminho, out bool ok)) return ok;
-        try
-        {
-            using var cert = X509Certificate.CreateFromSignedFile(caminho);
-            ok = true;
-        }
-        catch { ok = false; }
-        _assinados[caminho] = ok;
-        return ok;
-    }
+    /// <summary>Assinatura digital válida (Authenticode, verificada pelo Windows) ou arquivo do próprio Windows.</summary>
+    public bool TemAssinatura(string caminho) =>
+        Assinatura.Verificar(caminho).Valida || Assinatura.DoWindows(caminho);
 
     public IEnumerable<ConexaoTcp> ExternasDe(int pid) =>
         Conexoes.Where(c => c.Pid == pid && c.Estado == ConexaoTcp.Estabelecida && !Rede.EhLocal(c.Remoto));

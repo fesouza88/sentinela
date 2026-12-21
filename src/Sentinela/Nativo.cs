@@ -268,6 +268,70 @@ internal static class Nativo
     /// <summary>Desconecta a sessão (sem fazer logoff: os programas abertos continuam lá).</summary>
     public static bool DesconectarSessao(int sessao) => WTSDisconnectSession(IntPtr.Zero, sessao, false);
 
+    // ---------------------------------------------------------------- Assinatura digital (Authenticode)
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WINTRUST_FILE_INFO
+    {
+        public uint cbStruct;
+        [MarshalAs(UnmanagedType.LPWStr)] public string pcwszFilePath;
+        public IntPtr hFile;
+        public IntPtr pgKnownSubject;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WINTRUST_DATA
+    {
+        public uint cbStruct;
+        public IntPtr pPolicyCallbackData;
+        public IntPtr pSIPClientData;
+        public uint dwUIChoice;
+        public uint fdwRevocationChecks;
+        public uint dwUnionChoice;
+        public IntPtr pFile;
+        public uint dwStateAction;
+        public IntPtr hWVTStateData;
+        public IntPtr pwszURLReference;
+        public uint dwProvFlags;
+        public uint dwUIContext;
+        public IntPtr pSignatureSettings;
+    }
+
+    [DllImport("wintrust.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid acao, ref WINTRUST_DATA dados);
+
+    private static readonly Guid VerificacaoGenerica = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+
+    /// <summary>true se o arquivo tem assinatura digital válida (cadeia confiável, arquivo não alterado).</summary>
+    public static bool AssinaturaValida(string caminho)
+    {
+        var info = new WINTRUST_FILE_INFO
+        {
+            cbStruct = (uint)Marshal.SizeOf<WINTRUST_FILE_INFO>(),
+            pcwszFilePath = caminho
+        };
+        IntPtr pInfo = Marshal.AllocHGlobal(Marshal.SizeOf<WINTRUST_FILE_INFO>());
+        try
+        {
+            Marshal.StructureToPtr(info, pInfo, false);
+            var dados = new WINTRUST_DATA
+            {
+                cbStruct = (uint)Marshal.SizeOf<WINTRUST_DATA>(),
+                dwUIChoice = 2,           // sem interface
+                fdwRevocationChecks = 0,
+                dwUnionChoice = 1,        // arquivo
+                pFile = pInfo,
+                dwProvFlags = 0x10 | 0x1000 // sem consulta de revogação na internet
+            };
+            return WinVerifyTrust(new IntPtr(-1), VerificacaoGenerica, ref dados) == 0;
+        }
+        finally
+        {
+            Marshal.DestroyStructure<WINTRUST_FILE_INFO>(pInfo);
+            Marshal.FreeHGlobal(pInfo);
+        }
+    }
+
     // ---------------------------------------------------------------- Caminho do executável
 
     [DllImport("kernel32.dll", SetLastError = true)]
