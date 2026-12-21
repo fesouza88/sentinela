@@ -81,6 +81,22 @@ public sealed class TelegramBot : IDisposable
         return r?.GetProperty("message_id").GetInt64();
     }
 
+    /// <summary>Envia uma foto (JPEG) com legenda.</summary>
+    public async Task EnviarFotoAsync(byte[] jpeg, string legendaHtml)
+    {
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent(ChatId.ToString()), "chat_id" },
+            { new StringContent(legendaHtml.Length > 1000 ? legendaHtml[..1000] : legendaHtml), "caption" },
+            { new StringContent("HTML"), "parse_mode" }
+        };
+        var arq = new ByteArrayContent(jpeg);
+        arq.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
+        form.Add(arq, "photo", $"intruso-{DateTime.Now:yyyyMMdd-HHmmss}.jpg");
+        using var resp = await Http.PostAsync($"https://api.telegram.org/bot{_token}/sendPhoto", form);
+        if (!resp.IsSuccessStatusCode) throw new InvalidOperationException("Telegram (sendPhoto): " + await resp.Content.ReadAsStringAsync());
+    }
+
     /// <summary>Troca o texto de uma mensagem e remove os botões (ex.: "Decidido: manter bloqueado").</summary>
     public async Task EditarAsync(long mensagemId, string html)
     {

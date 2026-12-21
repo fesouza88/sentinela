@@ -57,6 +57,7 @@ internal static class VarreduraCameraMicrofone
         long inicioFt = k.GetValue("LastUsedTimeStart") is long a ? a : 0;
         long fimFt = k.GetValue("LastUsedTimeStop") is long b ? b : 0;
         if (inicioFt <= 0) return null;
+        if (caminho is not null && string.Equals(caminho, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) return null;
 
         DateTime inicio, fim;
         try
@@ -108,7 +109,7 @@ internal static class VarreduraCameraMicrofone
     }
 
     /// <summary>Registro (HKEY_USERS) de cada usuário logado — inclui quem entrou por RDP.</summary>
-    private static IEnumerable<(RegistryKey Raiz, string Usuario)> Usuarios()
+    internal static IEnumerable<(RegistryKey Raiz, string Usuario)> Usuarios()
     {
         string[] sids;
         try { sids = Registry.Users.GetSubKeyNames(); }

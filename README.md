@@ -68,6 +68,28 @@ impostor. Ações: **Fixar o MAC original do roteador neste PC** (entrada ARP es
 - **Senha de proteção** (Mais > Senha de proteção): exigida para sair, pausar, desligar bloqueio/inicialização,
   liberar acessos, marcar confiável e mudar configurações. Senha errada avisa no celular.
 
+## Sinais de invasão no Windows (Integridade)
+
+Compara com uma linha de base e alerta quando aparece:
+- **Nenhum antivírus ativo** (considera o Defender e outros antivírus registrados) e **exclusões novas no Defender**;
+- **conta de usuário nova**, alguém **adicionado aos Administradores**, conta interna Administrador ativada;
+- **log de eventos apagado** (1102/104) e Defender desligado (5001);
+- **hosts** alterado (desvio de banco/e-mail/antivírus = alerta), **DNS novo** (público conhecido/local = info,
+  servidor desconhecido = alerta), **proxy/PAC** configurado;
+- **certificado raiz novo** instalado por programa (os que o Windows baixa sozinho, na loja AuthRoot, são ignorados).
+
+## Modo "Estou fora" e foto do intruso
+
+Botão **🚪 Estou fora** (ou `/fora` no Telegram; `/voltei` desliga). Enquanto ativo, vira alerta imediato — no app e no
+celular, **sem balão na tela** para não alertar quem está mexendo:
+- tela desbloqueada, login, conexão remota à sessão;
+- **senha errada** (tela de bloqueio, teclado, RDP);
+- **teclado/mouse em uso** (PC deixado desbloqueado);
+- **USB conectado** — e aviso especial se um pendrive também se apresentar como teclado (BadUSB).
+
+Com **foto do intruso** ligada (Mais), a webcam tira uma foto (salva em `%AppData%\Sentinela\fotos` e enviada ao Telegram).
+Desligar o modo no PC exige a senha de proteção. O modo continua ativo se o PC reiniciar.
+
 ## Blindagem
 
 - **Portas abertas no roteador (UPnP)**: lista o que programas abriram para a internet (SSDP + SOAP),

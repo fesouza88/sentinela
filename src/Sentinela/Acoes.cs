@@ -8,7 +8,9 @@ internal static class Acoes
 {
     public const string NomeTarefa = "Sentinela - monitor de acesso remoto";
 
-    public static (int Codigo, string Saida) Executar(string exe, params string[] args)
+    public static (int Codigo, string Saida) Executar(string exe, params string[] args) => Executar(exe, null, args);
+
+    public static (int Codigo, string Saida) Executar(string exe, System.Text.Encoding? codificacao, params string[] args)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -17,11 +19,13 @@ internal static class Acoes
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        if (codificacao is not null) psi.StandardOutputEncoding = psi.StandardErrorEncoding = codificacao;
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
-        string saida = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-        p.WaitForExit(20000);
-        return (p.ExitCode, saida.Trim());
+        var erros = p.StandardError.ReadToEndAsync(); // lê em paralelo para não travar com muita saída
+        string saida = p.StandardOutput.ReadToEnd();
+        p.WaitForExit(60000);
+        return (p.HasExited ? p.ExitCode : -1, (saida + erros.Result).Trim());
     }
 
     // ---------------------------------------------------- Iniciar com o Windows
@@ -37,8 +41,10 @@ internal static class Acoes
     public static string? DefinirInicioComWindows(bool ligar) =>
         ligar ? Guarda.CriarTarefa() : Guarda.RemoverTarefa();
 
+    /// <summary>Roda um comando PowerShell com saída em UTF-8 (nomes com acento chegam certos).</summary>
     public static (int Codigo, string Saida) PowerShell(string comando) =>
-        Executar("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", comando);
+        Executar("powershell.exe", System.Text.Encoding.UTF8, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + comando);
 
     // ---------------------------------------------------- Firewall
 

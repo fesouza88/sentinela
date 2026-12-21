@@ -91,6 +91,10 @@ public sealed class Config
     /// <summary>Senha (PBKDF2) exigida para desativar a proteção. null = sem senha.</summary>
     public string? SenhaHash { get; set; }
     public bool AtualizarAutomaticamente { get; set; }
+    /// <summary>Modo "Estou fora" (continua ligado se o PC reiniciar ou o Sentinela for reaberto).</summary>
+    public bool ModoFora { get; set; }
+    public DateTime? ModoForaDesde { get; set; }
+    public bool FotoDoIntruso { get; set; } = true;
     public string? VersaoJaAvisada { get; set; }
 
     // ---------------------------------------------- Telegram

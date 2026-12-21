@@ -22,6 +22,9 @@ public sealed class MainForm : Form
 
     private readonly AbaDispositivos _abaDispositivos;
     private readonly AbaBlindagem _abaBlindagem;
+    private VigiaAusencia? _vigia;
+    private readonly List<Achado> _achadosFora = new();
+    private readonly ToolStripButton _btnFora = new("🚪 Estou fora") { CheckOnClick = true };
     private readonly DateTime _inicio = DateTime.Now;
     private Achado? _achadoEncerramento;
     private DateTime _senhaLiberadaAte = DateTime.MinValue;
@@ -103,6 +106,21 @@ public sealed class MainForm : Form
 
         _ = Handle; // cria a janela mesmo começando escondido na bandeja
         IniciarTelegram();
+
+        _vigia = new VigiaAusencia(this);
+        _vigia.Evento += EventoFora;
+        _btnFora.ToolTipText = "Ligue quando sair de perto do PC: qualquer uso (desbloqueio, senha errada, teclado/mouse, USB) vira alerta com foto";
+        _btnFora.Click += (_, _) =>
+        {
+            if (_btnFora.Checked) LigarFora(TimeSpan.FromSeconds(60), remoto: false);
+            else if (!DesligarFora(remoto: false)) _btnFora.Checked = true;
+        };
+        if (_config.ModoFora)
+        {
+            // Continua de onde parou (PC reiniciado ou Sentinela reaberto): 1 min de carência para o login
+            _vigia.Ativar(TimeSpan.FromSeconds(60), _config.ModoForaDesde);
+            _btnFora.Checked = true;
+        }
         BeginInvoke(new Action(async () => await VerificarAsync(manual: true)));
     }
 
@@ -148,7 +166,11 @@ public sealed class MainForm : Form
 
         var mais = new ToolStripDropDownButton("Mais");
         mais.DropDownItems.Add("Gerenciar itens confiáveis...", null, (_, _) => GerenciarConfiaveis());
-        mais.DropDownItems.Add("Aceitar serviços/inicialização atuais como normais", null, (_, _) => AceitarLinhaBase());
+        mais.DropDownItems.Add("Aceitar o estado atual como normal (serviços, contas, antivírus, DNS...)", null, (_, _) => AceitarLinhaBase());
+        var foto = new ToolStripMenuItem("Tirar foto do intruso pela webcam (modo Estou fora)") { CheckOnClick = true, Checked = _config.FotoDoIntruso };
+        foto.Click += (_, _) => { lock (_config) { _config.FotoDoIntruso = foto.Checked; _config.Salvar(); } };
+        mais.DropDownItems.Add(foto);
+        mais.DropDownItems.Add("Abrir pasta de fotos do intruso", null, (_, _) => AbrirArquivo(PastaFotos));
         mais.DropDownItems.Add("Abrir histórico de alertas", null, (_, _) => AbrirArquivo(Config.ArquivoHistorico));
         mais.DropDownItems.Add("Abrir pasta de dados", null, (_, _) => AbrirArquivo(Config.Pasta));
         mais.DropDownItems.Add(new ToolStripSeparator());
@@ -162,7 +184,7 @@ public sealed class MainForm : Form
 
         barra.Items.AddRange(new ToolStripItem[]
         {
-            _btnVerificar, new ToolStripSeparator(), _btnMonitorar, _btnIniciar, _btnBloqueioAuto, btnBloqueios, btnCelular,
+            _btnVerificar, new ToolStripSeparator(), _btnFora, new ToolStripSeparator(), _btnMonitorar, _btnIniciar, _btnBloqueioAuto, btnBloqueios, btnCelular,
             new ToolStripSeparator(), _btnMostrarInfo, btnExportar, mais
         });
 
@@ -299,6 +321,7 @@ public sealed class MainForm : Form
                 lock (_config) confiavel = _config.EhConfiavel(_achadoEncerramento);
                 if (!confiavel) _achados.Insert(0, _achadoEncerramento);
             }
+            _achados.InsertRange(0, _achadosFora);
             Guarda.SinalDeVida(_inicio);
             PreencherLista();
             _abaDispositivos.Recarregar();
@@ -376,6 +399,8 @@ public sealed class MainForm : Form
             _status.Text = "Nenhum sinal de acesso remoto";
             _subStatus.Text = "Sem sessões remotas, conexões de entrada, ferramentas remotas ativas ou tentativas de login.";
         }
+        if (_vigia?.Ativo == true)
+            _subStatus.Text = $"🚪 Modo \"Estou fora\" ativo desde {_vigia.AtivoDesde:dd/MM HH:mm}  ·  " + _subStatus.Text;
         _status.ForeColor = _subStatus.ForeColor = Color.White;
         _bandeja.Text = alertas > 0 ? $"Sentinela — {alertas} alerta(s)!" : "Sentinela — tudo certo";
         _bandeja.Icon = alertas > 0 ? Icones.Alerta : atencoes > 0 ? Icones.Atencao : Icones.TudoCerto;
@@ -689,11 +714,13 @@ public sealed class MainForm : Form
 
     private void AceitarLinhaBase()
     {
-        if (MessageBox.Show(this, "Considerar todos os serviços, programas de inicialização e tarefas agendadas atuais como normais?\n\n" +
+        if (MessageBox.Show(this, "Considerar como normais os serviços, programas de inicialização, tarefas agendadas, contas, " +
+                                  "exclusões do antivírus, hosts, DNS, proxy e certificados que existem agora?\n\n" +
                                   "Faça isso só se você reconhece os itens novos que aparecem na lista.",
                 "Aceitar estado atual", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         VarreduraPersistencia.RedefinirLinhaBase();
-        _ = VerificarAsync(manual: true, varrerRede: false);
+        VarreduraIntegridade.RedefinirLinhaBase();
+        _ = VerificarAsync(manual: true, varrerRede: true);
     }
 
     private void Exportar()
@@ -936,6 +963,18 @@ public sealed class MainForm : Form
                 await bot.EnviarAsync(ResumoTelegram());
                 break;
 
+            case "/fora":
+                LigarFora(TimeSpan.Zero, remoto: true);
+                await bot.EnviarAsync("🚪 <b>Modo \"Estou fora\" ligado</b> em " + TelegramBot.Html(Environment.MachineName) +
+                                      ".\nVou avisar aqui qualquer uso do PC: desbloqueio, senha errada, teclado/mouse, pendrive." +
+                                      (_config.FotoDoIntruso ? " Com foto pela webcam." : "") + "\nMande /voltei para desligar.");
+                break;
+
+            case "/voltei":
+                DesligarFora(remoto: true);
+                await bot.EnviarAsync("🏠 Modo \"Estou fora\" desligado. Bem-vindo de volta!");
+                break;
+
             case "/atualizar":
                 await VerificarAtualizacaoAsync(manual: false);
                 if (_novidade is null) await bot.EnviarAsync($"✅ Já está na versão mais recente ({Atualizador.Atual}).");
@@ -956,7 +995,7 @@ public sealed class MainForm : Form
 
             default:
                 await bot.EnviarAsync("🐕 <b>Sentinela</b> — " + TelegramBot.Html(Environment.MachineName) + "\n\n" +
-                                      "/status — situação agora\n/verificar — fazer uma verificação\n/bloqueios — IPs e dispositivos bloqueados\n/atualizar — instalar a versão mais nova");
+                                      "/status — situação agora\n/verificar — fazer uma verificação\n/fora — saí de perto do PC (vigiar)\n/voltei — desligar o modo fora\n/bloqueios — IPs e dispositivos bloqueados\n/atualizar — instalar a versão mais nova");
                 break;
         }
     }
@@ -971,9 +1010,140 @@ public sealed class MainForm : Form
         var sb = new System.Text.StringBuilder();
         sb.Append($"{icone} <b>{TelegramBot.Html(_status.Text)}</b>\n{TelegramBot.Html(Environment.MachineName)} · {DateTime.Now:dd/MM HH:mm}\n");
         sb.Append($"Alertas: {alertas.Count} · Atenção: {atencoes.Count} · Dispositivos online: {online}\n");
+        if (_vigia?.Ativo == true) sb.Append($"🚪 Modo \"Estou fora\" ativo desde {_vigia.AtivoDesde:dd/MM HH:mm}\n");
         foreach (var a in alertas.Concat(atencoes).Take(8))
             sb.Append($"\n{Emoji(a)} {TelegramBot.Html(a.Titulo)}");
         return sb.ToString();
+    }
+
+    // ================================================================ Modo "Estou fora"
+
+    private static string PastaFotos
+    {
+        get
+        {
+            string p = Path.Combine(Config.Pasta, "fotos");
+            Directory.CreateDirectory(p);
+            return p;
+        }
+    }
+
+    private void LigarFora(TimeSpan carencia, bool remoto)
+    {
+        if (_vigia is null || _vigia.Ativo) return;
+        _vigia.Ativar(carencia);
+        lock (_config) { _config.ModoFora = true; _config.ModoForaDesde = _vigia.AtivoDesde; _config.Salvar(); }
+        _btnFora.Checked = true;
+        _achadosFora.Clear();
+        _rodape.Text = remoto
+            ? "Modo \"Estou fora\" ligado pelo celular."
+            : $"Modo \"Estou fora\" ligado. Você tem {carencia.TotalSeconds:0} s para sair de perto — depois disso, qualquer uso do PC vira alerta.";
+        AtualizarStatus();
+        try { File.AppendAllText(Config.ArquivoHistorico, $"[{DateTime.Now:dd/MM/yyyy HH:mm:ss}] Modo Estou fora LIGADO{(remoto ? " (celular)" : "")}{Environment.NewLine}"); } catch { }
+        if (!remoto && _telegram is { } bot)
+            _ = Task.Run(() => bot.EnviarAsync($"🚪 Modo \"Estou fora\" ligado no PC {TelegramBot.Html(Environment.MachineName)}. Mande /voltei para desligar."));
+    }
+
+    /// <summary>Desliga o modo. No PC exige a senha (quem está mexendo pode ser o intruso).</summary>
+    private bool DesligarFora(bool remoto)
+    {
+        if (_vigia is null || !_vigia.Ativo) return true;
+        if (!remoto && !ExigirSenha("desligar o modo \"Estou fora\"")) return false;
+        _vigia.Desativar();
+        lock (_config) { _config.ModoFora = false; _config.ModoForaDesde = null; _config.Salvar(); }
+        _btnFora.Checked = false;
+        _rodape.Text = "Modo \"Estou fora\" desligado.";
+        AtualizarStatus();
+        try { File.AppendAllText(Config.ArquivoHistorico, $"[{DateTime.Now:dd/MM/yyyy HH:mm:ss}] Modo Estou fora desligado{(remoto ? " (celular)" : "")}{Environment.NewLine}"); } catch { }
+        if (!remoto && _telegram is { } bot)
+            _ = Task.Run(() => bot.EnviarAsync($"🏠 Modo \"Estou fora\" desligado no PC {TelegramBot.Html(Environment.MachineName)} (com a senha/no próprio PC)."));
+        return true;
+    }
+
+    private void EventoFora(string titulo, string detalhe, bool foto)
+    {
+        var a = new Achado
+        {
+            Gravidade = Gravidade.Alerta,
+            Categoria = "Estou fora",
+            Titulo = titulo,
+            Detalhe = detalhe,
+            Chave = $"fora:{DateTime.Now:yyyyMMddHHmmssfff}"
+        };
+        _jaAvisados.Add(a.ChaveAviso); // avisado aqui mesmo, sem balão (não alerta o intruso)
+        _achadosFora.Insert(0, a);
+        _achados.Insert(0, a);
+        PreencherLista();
+        AtualizarStatus();
+        try { File.AppendAllText(Config.ArquivoHistorico, a + Environment.NewLine); } catch { }
+        EnviarTelegram(a);
+
+        bool tirar;
+        lock (_config) tirar = _config.FotoDoIntruso;
+        if (foto && tirar) _ = FotografarAsync(titulo);
+    }
+
+    private async Task FotografarAsync(string motivo)
+    {
+        var bot = _telegram;
+        try
+        {
+            byte[] jpeg = await Camera.TirarFotoAsync();
+            string arq = Path.Combine(PastaFotos, $"intruso-{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.jpg");
+            await File.WriteAllBytesAsync(arq, jpeg);
+            _rodape.Text = "📸 Foto salva: " + arq;
+            try { File.AppendAllText(Config.ArquivoHistorico, $"[{DateTime.Now:dd/MM/yyyy HH:mm:ss}] Foto do intruso: {arq}{Environment.NewLine}"); } catch { }
+            if (bot is not null)
+                await bot.EnviarFotoAsync(jpeg, $"📸 <b>{TelegramBot.Html(motivo)}</b>\n{TelegramBot.Html(Environment.MachineName)} · {DateTime.Now:dd/MM HH:mm:ss}");
+        }
+        catch (Exception ex)
+        {
+            string msg = ex.InnerException?.Message ?? ex.Message;
+            _rodape.Text = "Não foi possível tirar a foto: " + msg;
+            if (bot is not null)
+                try { await bot.EnviarAsync("📸 Não consegui tirar a foto: " + TelegramBot.Html(msg)); } catch { }
+        }
+    }
+
+    // ---- aparelhos conectados (USB) — o Windows avisa a janela
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr RegisterDeviceNotification(IntPtr destinatario, IntPtr filtro, int flags);
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        // DEV_BROADCAST_DEVICEINTERFACE vazio + DEVICE_NOTIFY_ALL_INTERFACE_CLASSES: recebe todo aparelho conectado
+        const int tam = 32;
+        IntPtr filtro = System.Runtime.InteropServices.Marshal.AllocHGlobal(tam);
+        try
+        {
+            for (int i = 0; i < tam; i += 4) System.Runtime.InteropServices.Marshal.WriteInt32(filtro, i, 0);
+            System.Runtime.InteropServices.Marshal.WriteInt32(filtro, 0, tam);
+            System.Runtime.InteropServices.Marshal.WriteInt32(filtro, 4, 5); // DBT_DEVTYP_DEVICEINTERFACE
+            RegisterDeviceNotification(Handle, filtro, 0x4);
+        }
+        catch { }
+        finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(filtro); }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_DEVICECHANGE = 0x0219, DBT_DEVICEARRIVAL = 0x8000;
+        if (m.Msg == WM_DEVICECHANGE && (int)m.WParam == DBT_DEVICEARRIVAL && m.LParam != IntPtr.Zero)
+        {
+            try
+            {
+                if (System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 4) == 5)
+                {
+                    var classe = System.Runtime.InteropServices.Marshal.PtrToStructure<Guid>(m.LParam + 12);
+                    string nome = System.Runtime.InteropServices.Marshal.PtrToStringUni(m.LParam + 28) ?? "";
+                    _vigia?.DispositivoConectado(classe, nome);
+                }
+            }
+            catch { }
+        }
+        base.WndProc(ref m);
     }
 
     // ================================================================ Senha de proteção
@@ -1190,6 +1360,7 @@ public sealed class MainForm : Form
         if (disposing)
         {
             _timer.Dispose();
+            _vigia?.Dispose();
             _bandeja.Dispose();
         }
         base.Dispose(disposing);
