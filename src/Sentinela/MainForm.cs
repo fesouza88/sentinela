@@ -217,7 +217,11 @@ public sealed class MainForm : Form
         _lista.Columns.Add("IP", 220);
         _lista.DoubleClick += (_, _) => MostrarDetalhe();
         _lista.ContextMenuStrip = MontarMenuLista();
-        _lista.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) MostrarDetalhe(); };
+        _lista.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) MostrarDetalhe();
+            if (e.KeyCode == Keys.Delete && Selecionado() is { } x && EhDispensavel(x)) Dispensar(new[] { x });
+        };
 
         var status = new StatusStrip();
         status.Items.Add(_rodape);
@@ -256,6 +260,8 @@ public sealed class MainForm : Form
         });
         var fixarArp = menu.Items.Add("Fixar o MAC original do roteador neste PC", null, (_, _) => FixarArpSelecionado());
         menu.Items.Add(new ToolStripSeparator());
+        var dispensar = menu.Items.Add("✔ Já vi — dispensar este alerta", null, (_, _) => { if (Selecionado() is { } x) Dispensar(new[] { x }); });
+        var dispensarTodos = menu.Items.Add("✔ Dispensar todos os alertas do modo \"Estou fora\"", null, (_, _) => Dispensar(_achadosFora.ToList()));
         menu.Items.Add("Marcar como confiável (não mostrar mais)", null, (_, _) => ConfiarSelecionado());
         menu.Items.Add("Copiar", null, (_, _) => { if (Selecionado() is { } a) Clipboard.SetText(a.ToString()); });
 
@@ -270,6 +276,8 @@ public sealed class MainForm : Form
             desbloquear.Visible = a.Ip is not null && bloqueado;
             encerrarFerr.Visible = a.Ferramenta is not null;
             fixarArp.Visible = a.MacOriginal is not null && a.Interface is not null;
+            dispensar.Visible = EhDispensavel(a);
+            dispensarTodos.Visible = _achadosFora.Count > 1 && _achadosFora.Contains(a);
         };
         return menu;
     }
@@ -673,6 +681,7 @@ public sealed class MainForm : Form
             _config.Salvar();
         }
         _achados.Remove(a);
+        _achadosFora.Remove(a);
         PreencherLista();
         AtualizarStatus();
     }
@@ -972,7 +981,17 @@ public sealed class MainForm : Form
 
             case "/voltei":
                 DesligarFora(remoto: true);
-                await bot.EnviarAsync("🏠 Modo \"Estou fora\" desligado. Bem-vindo de volta!");
+                await bot.EnviarAsync("🏠 Modo \"Estou fora\" desligado. Bem-vindo de volta!" +
+                    (_achadosFora.Count > 0
+                        ? $"\nEnquanto você estava fora: {_achadosFora.Count} alerta(s). Eles continuam na lista do PC — mande /limpar para dispensar."
+                        : "\nNada aconteceu enquanto você estava fora. 👍"));
+                break;
+
+            case "/limpar":
+                int qtd = _achadosFora.Count;
+                Dispensar(_achadosFora.ToList(), pedirSenha: false);
+                await bot.EnviarAsync(qtd == 0 ? "Não há alertas do modo \"Estou fora\" para limpar."
+                                               : $"✔ {qtd} alerta(s) do modo \"Estou fora\" dispensado(s). Continuam no histórico e aqui no chat.");
                 break;
 
             case "/atualizar":
@@ -995,7 +1014,7 @@ public sealed class MainForm : Form
 
             default:
                 await bot.EnviarAsync("🐕 <b>Sentinela</b> — " + TelegramBot.Html(Environment.MachineName) + "\n\n" +
-                                      "/status — situação agora\n/verificar — fazer uma verificação\n/fora — saí de perto do PC (vigiar)\n/voltei — desligar o modo fora\n/bloqueios — IPs e dispositivos bloqueados\n/atualizar — instalar a versão mais nova");
+                                      "/status — situação agora\n/verificar — fazer uma verificação\n/fora — saí de perto do PC (vigiar)\n/voltei — desligar o modo fora\n/limpar — dispensar os alertas do modo fora\n/bloqueios — IPs e dispositivos bloqueados\n/atualizar — instalar a versão mais nova");
                 break;
         }
     }
@@ -1057,7 +1076,32 @@ public sealed class MainForm : Form
         try { File.AppendAllText(Config.ArquivoHistorico, $"[{DateTime.Now:dd/MM/yyyy HH:mm:ss}] Modo Estou fora desligado{(remoto ? " (celular)" : "")}{Environment.NewLine}"); } catch { }
         if (!remoto && _telegram is { } bot)
             _ = Task.Run(() => bot.EnviarAsync($"🏠 Modo \"Estou fora\" desligado no PC {TelegramBot.Html(Environment.MachineName)} (com a senha/no próprio PC)."));
+        if (!remoto && _achadosFora.Count > 0 &&
+            MessageBox.Show(this, $"Enquanto você estava fora houve {_achadosFora.Count} alerta(s).\n\n" +
+                                  "Já viu tudo? Clique em Sim para tirar da lista (continuam no histórico, nas fotos e no Telegram).",
+                "Bem-vindo de volta", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            Dispensar(_achadosFora.ToList(), pedirSenha: false);
         return true;
+    }
+
+    private bool EhDispensavel(Achado a) =>
+        _achadosFora.Contains(a) || ReferenceEquals(a, _achadoEncerramento);
+
+    /// <summary>Tira da lista alertas de eventos que já aconteceram e você já viu (ficam no histórico).</summary>
+    private void Dispensar(IList<Achado> itens, bool pedirSenha = true)
+    {
+        var alvo = itens.Where(EhDispensavel).ToList();
+        if (alvo.Count == 0) return;
+        if (pedirSenha && !ExigirSenha("dispensar alertas")) return;
+        foreach (var a in alvo)
+        {
+            _achadosFora.Remove(a);
+            _achados.Remove(a);
+            if (ReferenceEquals(a, _achadoEncerramento)) _achadoEncerramento = null;
+        }
+        try { File.AppendAllText(Config.ArquivoHistorico, $"[{DateTime.Now:dd/MM/yyyy HH:mm:ss}] {alvo.Count} alerta(s) dispensado(s){Environment.NewLine}"); } catch { }
+        PreencherLista();
+        AtualizarStatus();
     }
 
     private void EventoFora(string titulo, string detalhe, bool foto)
