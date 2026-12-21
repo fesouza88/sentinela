@@ -94,6 +94,8 @@ public sealed class Config
     /// <summary>Senha (PBKDF2) exigida para desativar a proteção. null = sem senha.</summary>
     public string? SenhaHash { get; set; }
     public bool AtualizarAutomaticamente { get; set; }
+    /// <summary>Consultar o GitHub periodicamente por versões novas (pode ser desligado — política de privacidade).</summary>
+    public bool VerificarAtualizacoes { get; set; } = true;
     /// <summary>Modo "Estou fora" (continua ligado se o PC reiniciar ou o Sentinela for reaberto).</summary>
     public bool ModoFora { get; set; }
     public DateTime? ModoForaDesde { get; set; }

@@ -36,6 +36,8 @@ UninstallDisplayName={#Nome} — detector de acesso remoto
 WizardStyle=modern
 WizardImageFile=lateral.bmp
 WizardSmallImageFile=pequena.bmp
+InfoBeforeFile=PRIVACIDADE.txt
+LicenseFile=..\LICENSE
 Compression=lzma2/ultra64
 SolidCompression=yes
 CloseApplications=no
@@ -45,6 +47,7 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Tasks]
 Name: "inicializar"; Description: "Iniciar com o Windows e reabrir sozinho se alguém fechar (recomendado)"; GroupDescription: "Proteção:"
+Name: "atualizacoes"; Description: "Verificar atualizações no GitHub automaticamente (pode desligar depois em Mais)"; GroupDescription: "Privacidade:"
 Name: "atalho"; Description: "Criar atalho na Área de Trabalho"; GroupDescription: "Atalhos:"
 
 [Files]
@@ -60,6 +63,8 @@ Name: "{autodesktop}\{#Nome}"; Filename: "{app}\{#Exe}"; Tasks: atalho
 ; O próprio Sentinela cria a tarefa (XML): logon + reabrir a cada minuto, sem limite de 72 h, funciona na bateria
 Filename: "{app}\{#Exe}"; Parameters: "--instalar-tarefa"; Flags: runhidden waituntilterminated runascurrentuser; Tasks: inicializar; StatusMsg: "Configurando a proteção..."
 Filename: "{app}\{#Exe}"; Parameters: "--remover-tarefa"; Flags: runhidden waituntilterminated runascurrentuser; Tasks: not inicializar
+Filename: "{app}\{#Exe}"; Parameters: "--atualizacoes=sim"; Flags: runhidden waituntilterminated runascurrentuser; Tasks: atualizacoes
+Filename: "{app}\{#Exe}"; Parameters: "--atualizacoes=nao"; Flags: runhidden waituntilterminated runascurrentuser; Tasks: not atualizacoes
 Filename: "{app}\{#Exe}"; Description: "Abrir o Sentinela agora"; Flags: nowait postinstall skipifsilent runascurrentuser
 ; Atualização automática (modo silencioso): reabre na bandeja
 Filename: "{app}\{#Exe}"; Parameters: "--bandeja"; Flags: nowait runascurrentuser; Check: WizardSilent

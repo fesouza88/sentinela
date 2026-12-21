@@ -19,6 +19,15 @@ internal static class Program
             return erro is null || !ligar ? 0 : 1;
         }
 
+        // Usado pelo instalador: liga/desliga a consulta automática de atualizações
+        if (args.FirstOrDefault(a => a.StartsWith("--atualizacoes=", StringComparison.OrdinalIgnoreCase)) is { } opc)
+        {
+            var c = Config.Carregar();
+            c.VerificarAtualizacoes = opc.EndsWith("sim", StringComparison.OrdinalIgnoreCase);
+            c.Salvar();
+            return 0;
+        }
+
         using var mutex = new Mutex(true, @"Local\Sentinela_InstanciaUnica", out bool primeira);
         bool iniciarNaBandeja = Tem("--bandeja");
         if (!primeira)

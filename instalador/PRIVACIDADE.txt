@@ -1,0 +1,33 @@
+﻿SENTINELA — PRIVACIDADE E O QUE ESTE PROGRAMA FAZ NO SEU PC
+==========================================================
+
+O Sentinela roda só no seu computador. Ele NÃO tem servidor próprio e NÃO envia
+seus dados para o desenvolvedor.
+
+Conexões com a internet que ele faz:
+
+1. GitHub (api.github.com / github.com) — para verificar se existe versão nova.
+   Envia apenas um pedido comum de "qual é a última versão" (sem dados seus).
+   Você pode desligar nesta instalação (opção "Verificar atualizações...")
+   ou depois, no programa, em Mais > Verificar atualizações automaticamente.
+
+2. Telegram (api.telegram.org) — SOMENTE se você configurar um bot seu em
+   "Celular...". Os alertas (e fotos do modo "Estou fora", se ligado) vão
+   para o SEU bot, no SEU Telegram. Política do Telegram: https://telegram.org/privacy
+
+3. Seu roteador (rede local) — consulta UPnP para listar portas abertas.
+
+Mudanças que ele pode fazer no Windows (sempre com aviso ou confirmação):
+- regras no Firewall do Windows (bloqueio de IPs/aparelhos, portas-isca só para a rede local);
+- tarefa agendada para iniciar com o Windows;
+- arquivos-isca ocultos em Documentos, Área de Trabalho e Imagens;
+- correções de segurança da aba Blindagem, só quando você clica em "Corrigir".
+Na desinstalação, a tarefa é removida e o programa pergunta se remove as regras do firewall.
+
+Dados que ficam no seu PC: %AppData%\Sentinela (configurações, histórico, fotos).
+
+---------------------------------------------------------------------------
+PRIVACY (English): Sentinela runs locally and has no server of its own. It only
+contacts GitHub to check for updates (can be disabled during setup or in the app)
+and Telegram if — and only if — the user configures their own bot. No personal
+data is sent to the developer.

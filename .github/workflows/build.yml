@@ -53,4 +53,8 @@ jobs:
           name: Sentinela ${{ env.VERSAO }}
           target_commitish: ${{ github.sha }}
           make_latest: true
+          body: |
+            Instalador do Sentinela ${{ env.VERSAO }} (Windows 10/11, 64 bits). Built by GitHub Actions from commit ${{ github.sha }}.
+
+            [Code signing policy](https://github.com/fesouza88/sentinela#code-signing-policy) · [Privacy policy](https://github.com/fesouza88/sentinela#privacy-policy)
           files: saida/Sentinela-Instalador-${{ env.VERSAO }}.exe

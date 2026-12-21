@@ -107,7 +107,9 @@ public sealed class MainForm : Form
         _timerAtualizacao.Tick += async (_, _) =>
         {
             _timerAtualizacao.Interval = 6 * 60 * 60_000; // depois da 1ª, a cada 6 horas
-            await VerificarAtualizacaoAsync(manual: false);
+            bool verificar;
+            lock (_config) verificar = _config.VerificarAtualizacoes;
+            if (verificar) await VerificarAtualizacaoAsync(manual: false);
         };
         _timerAtualizacao.Start();
 
@@ -257,6 +259,9 @@ public sealed class MainForm : Form
         mais.DropDownItems.Add(new ToolStripSeparator());
         mais.DropDownItems.Add("Senha de proteção...", null, (_, _) => DefinirSenha());
         mais.DropDownItems.Add("Verificar atualizações agora", null, async (_, _) => await VerificarAtualizacaoAsync(manual: true));
+        var verificarAtu = new ToolStripMenuItem("Verificar atualizações automaticamente (consulta o GitHub)") { CheckOnClick = true, Checked = _config.VerificarAtualizacoes };
+        verificarAtu.Click += (_, _) => { lock (_config) { _config.VerificarAtualizacoes = verificarAtu.Checked; _config.Salvar(); } };
+        mais.DropDownItems.Add(verificarAtu);
         var autoAtualizar = new ToolStripMenuItem("Instalar atualizações automaticamente") { CheckOnClick = true, Checked = _config.AtualizarAutomaticamente };
         autoAtualizar.Click += (_, _) => { lock (_config) { _config.AtualizarAutomaticamente = autoAtualizar.Checked; _config.Salvar(); } };
         mais.DropDownItems.Add(autoAtualizar);

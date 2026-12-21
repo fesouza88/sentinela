@@ -1,5 +1,12 @@
 # Sentinela — detector de acesso remoto
 
+> **English summary:** Sentinela is a free, open-source (MIT) Windows desktop application that detects and responds to
+> remote-access intrusions on the user's own PC: RDP sessions and logon events, inbound connections to remote-access
+> ports, remote-access tools, persistence and Windows integrity changes, webcam/microphone use, and ransomware activity
+> (canary files). Optional alerts go to the user's own Telegram bot. Download the installer from
+> [Releases](https://github.com/fesouza88/sentinela/releases). See [Code signing policy](#code-signing-policy) and
+> [Privacy policy](#privacy-policy).
+
 Ferramenta para Windows (C# / .NET 8 WinForms) que verifica se alguém está acessando
 ou tentando acessar o computador remotamente, e avisa na hora.
 
@@ -209,3 +216,34 @@ Código sob a licença **MIT** (arquivo `LICENSE`).
 - Base de fabricantes por MAC: registro público IEEE OUI, obtido do pacote npm
   [`oui-data`](https://github.com/silverwind/oui-data) (© silverwind, licença BSD-2-Clause).
 - Ícone do cão de guarda: desenho original do projeto (`arte/`).
+
+## Code signing policy
+
+Windows release artifacts (the `Sentinela-Instalador-x.y.z.exe` installer and the `Sentinela.exe` inside it) are built by
+GitHub Actions from this public repository. Signing is requested from the
+[SignPath Foundation](https://signpath.org/) open-source program; once approved:
+
+> Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+Team roles:
+
+| Role | Members |
+|---|---|
+| Authors (committers) | [Felipe Souza (@fesouza88)](https://github.com/fesouza88) |
+| Reviewers | [Felipe Souza (@fesouza88)](https://github.com/fesouza88) |
+| Approvers (each release is approved manually) | [Felipe Souza (@fesouza88)](https://github.com/fesouza88) |
+
+All team members use multi-factor authentication on GitHub and SignPath.
+
+## Privacy policy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or
+the person installing or operating it, with these disclosed exceptions:
+
+- **Update check (GitHub):** periodically requests the latest release information from `api.github.com`. No personal data
+  is sent. It can be turned off during installation or in the app (*Mais > Verificar atualizações automaticamente*).
+- **Telegram:** only if the user configures their own Telegram bot, alerts (and optional intruder photos) are sent to that
+  bot. See [Telegram's privacy policy](https://telegram.org/privacy).
+- **Local network:** UPnP queries to the user's own router and identification queries to devices on the local network.
+
+The same information is shown during installation (`instalador/PRIVACIDADE.txt`).
