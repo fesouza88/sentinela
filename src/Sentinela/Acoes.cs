@@ -9,9 +9,13 @@ internal static class Acoes
 {
     public const string NomeTarefa = "Sentinela - monitor de acesso remoto";
 
-    public static (int Codigo, string Saida) Executar(string exe, params string[] args) => Executar(exe, null, args);
+    public static (int Codigo, string Saida) Executar(string exe, params string[] args) => Executar(exe, null, 60_000, args);
 
-    public static (int Codigo, string Saida) Executar(string exe, System.Text.Encoding? codificacao, params string[] args)
+    public static (int Codigo, string Saida) Executar(string exe, System.Text.Encoding? codificacao, params string[] args) =>
+        Executar(exe, codificacao, 60_000, args);
+
+    /// <summary>Roda um programa e devolve código de saída + texto. Encerra o processo se passar do tempo.</summary>
+    public static (int Codigo, string Saida) Executar(string exe, System.Text.Encoding? codificacao, int esperaMs, params string[] args)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -23,11 +27,18 @@ internal static class Acoes
         if (codificacao is not null) psi.StandardOutputEncoding = psi.StandardErrorEncoding = codificacao;
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
-        var erros = p.StandardError.ReadToEndAsync(); // lê em paralelo para não travar com muita saída
-        string saida = p.StandardOutput.ReadToEnd();
-        p.WaitForExit(60000);
-        return (p.HasExited ? p.ExitCode : -1, (saida + erros.Result).Trim());
+        var saida = p.StandardOutput.ReadToEndAsync();
+        var erros = p.StandardError.ReadToEndAsync();
+        bool terminou = p.WaitForExit(esperaMs);
+        if (!terminou) { try { p.Kill(entireProcessTree: true); } catch { } }
+        string texto = (saida.Wait(3000) ? saida.Result : "") + (erros.Wait(1000) ? erros.Result : "");
+        return (terminou ? p.ExitCode : -1, (terminou ? "" : "[tempo esgotado] ") + texto.Trim());
     }
+
+    /// <summary>Roda um comando PowerShell com saída em UTF-8 (nomes com acento chegam certos).</summary>
+    public static (int Codigo, string Saida) PowerShell(string comando, int esperaMs = 60_000) =>
+        Executar("powershell.exe", System.Text.Encoding.UTF8, esperaMs, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + comando);
 
     // ---------------------------------------------------- Iniciar com o Windows
     // Tarefa agendada "ao fazer logon" com privilégio máximo: abre já como administrador, sem pedir confirmação.
@@ -42,10 +53,7 @@ internal static class Acoes
     public static string? DefinirInicioComWindows(bool ligar) =>
         ligar ? Guarda.CriarTarefa() : Guarda.RemoverTarefa();
 
-    /// <summary>Roda um comando PowerShell com saída em UTF-8 (nomes com acento chegam certos).</summary>
-    public static (int Codigo, string Saida) PowerShell(string comando) =>
-        Executar("powershell.exe", System.Text.Encoding.UTF8, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + comando);
+
 
     // ---------------------------------------------------- Firewall
 

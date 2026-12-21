@@ -95,6 +95,21 @@ botões **🔒 Bloquear o PC agora** e **🏠 Fui eu**.
 Comandos de controle pelo Telegram: `/bloquear` (bloqueia a tela, como Win+L), `/desligar` e `/reiniciar`
 (com botão de confirmação e 30 s para `/cancelar`).
 
+## Arquivos-isca contra ransomware
+
+Cria arquivos **ocultos** com nomes atraentes ("!!! Contas e senhas.docx", "zzz RG e CPF digitalizados.jpg"...) em
+Documentos, Área de Trabalho e Imagens. Ninguém mexe neles; se um for alterado, apagado ou renomeado:
+- descobre o responsável: quem está com o arquivo aberto (Restart Manager) e quem está gravando mais no disco;
+- **encerra sozinho** se a evidência for forte e o programa não tiver assinatura válida (opção em Mais);
+- janela de emergência no PC + alerta no celular com botões **🛑 Encerrar**, **🔒 Bloquear** e **⏻ Desligar**.
+Mudanças só de atributo (OneDrive, antivírus) não disparam. "Foi alarme falso" recria as iscas.
+
+## Atualizações
+
+Aba que consulta o **Windows Update** (atualizações de segurança pendentes, dias sem atualizar) e o **winget**
+(programas desatualizados; navegadores, Java, leitores de PDF, compactadores, ferramentas remotas etc. marcados como
+risco alto). **Atualizar os marcados** roda `winget upgrade` em silêncio. Verificação automática a cada 12 h.
+
 ## Blindagem
 
 - **Portas abertas no roteador (UPnP)**: lista o que programas abriram para a internet (SSDP + SOAP),

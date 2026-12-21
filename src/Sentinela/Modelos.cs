@@ -97,6 +97,11 @@ public sealed class Config
     public bool FotoDoIntruso { get; set; } = true;
     /// <summary>No modo "Estou fora", bloqueia a tela sozinho ao detectar alguém usando o PC.</summary>
     public bool BloquearAoDetectar { get; set; } = true;
+
+    // ---------------------------------------------- Ransomware e atualizações
+    public bool IscasAtivas { get; set; } = true;
+    /// <summary>Encerra sozinho o programa que mexeu nas iscas quando a evidência é forte e ele não é assinado.</summary>
+    public bool EncerrarRansomwareSozinho { get; set; } = true;
     public string? VersaoJaAvisada { get; set; }
 
     // ---------------------------------------------- Telegram

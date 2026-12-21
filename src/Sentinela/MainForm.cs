@@ -23,6 +23,10 @@ public sealed class MainForm : Form
     private readonly AbaDispositivos _abaDispositivos;
     private readonly AbaBlindagem _abaBlindagem;
     private VigiaAusencia? _vigia;
+    private readonly GuardiaoIscas _iscas = new();
+    private readonly List<Achado> _achadosRansom = new();
+    private readonly AbaAtualizacoes _abaAtualizacoes;
+    private readonly System.Windows.Forms.Timer _timerAtualizacoesProgramas = new() { Interval = 2 * 60_000 };
     private readonly List<Achado> _achadosFora = new();
     private readonly ToolStripButton _btnFora = new("🚪 Estou fora") { CheckOnClick = true };
     private readonly DateTime _inicio = DateTime.Now;
@@ -58,6 +62,11 @@ public sealed class MainForm : Form
         Font = new Font("Segoe UI", 9.5f);
 
         _abaBlindagem = new AbaBlindagem(_config);
+        _abaAtualizacoes = new AbaAtualizacoes(async () =>
+        {
+            await Atualizacoes.VerificarAsync();
+            await VerificarAsync(manual: false, varrerRede: false);
+        });
         _abaDispositivos = new AbaDispositivos(_config, () => VerificarAsync(manual: true, varrerRede: true));
         MontarTela();
         MontarBandeja();
@@ -106,6 +115,17 @@ public sealed class MainForm : Form
 
         _ = Handle; // cria a janela mesmo começando escondido na bandeja
         IniciarTelegram();
+
+        _iscas.Disparou += (oQue, arq, suspeitos) => { try { BeginInvoke(new Action(() => Ransomware(oQue, arq, suspeitos))); } catch { } };
+        if (_config.IscasAtivas) _ = Task.Run(() => { try { _iscas.Iniciar(); } catch { } });
+
+        // Atualizações: 1ª consulta 2 min depois de abrir, depois a cada 12 h
+        _timerAtualizacoesProgramas.Tick += async (_, _) =>
+        {
+            _timerAtualizacoesProgramas.Interval = 12 * 60 * 60_000;
+            await _abaAtualizacoes.VerificarAsync();
+        };
+        _timerAtualizacoesProgramas.Start();
 
         _vigia = new VigiaAusencia(this);
         _vigia.Evento += EventoFora;
@@ -177,6 +197,26 @@ public sealed class MainForm : Form
             lock (_config) { _config.BloquearAoDetectar = autoBloq.Checked; _config.Salvar(); }
         };
         mais.DropDownItems.Add(autoBloq);
+        mais.DropDownItems.Add(new ToolStripSeparator());
+        var iscas = new ToolStripMenuItem("Arquivos-isca contra ransomware") { CheckOnClick = true, Checked = _config.IscasAtivas };
+        iscas.Click += (_, _) =>
+        {
+            if (!iscas.Checked && !ExigirSenha("desligar os arquivos-isca")) { iscas.Checked = true; return; }
+            lock (_config) { _config.IscasAtivas = iscas.Checked; _config.Salvar(); }
+            if (iscas.Checked) _ = Task.Run(_iscas.Iniciar); else _iscas.RemoverTodas();
+        };
+        mais.DropDownItems.Add(iscas);
+        var matar = new ToolStripMenuItem("Encerrar sozinho o programa suspeito de ransomware") { CheckOnClick = true, Checked = _config.EncerrarRansomwareSozinho };
+        matar.Click += (_, _) =>
+        {
+            if (!matar.Checked && !ExigirSenha("desligar o encerramento automático")) { matar.Checked = true; return; }
+            lock (_config) { _config.EncerrarRansomwareSozinho = matar.Checked; _config.Salvar(); }
+        };
+        mais.DropDownItems.Add(matar);
+        mais.DropDownItems.Add("Ver onde estão os arquivos-isca", null, (_, _) =>
+            MessageBox.Show(this, _iscas.Quantidade == 0 ? "Nenhuma isca criada." :
+                "Arquivos ocultos (não abra, não apague, não mova):\n\n" + string.Join("\n", _iscas.Caminhos) +
+                "\n\nSe algum programa mexer neles, o Sentinela trata como ransomware.", "Arquivos-isca"));
         mais.DropDownItems.Add("Abrir pasta de fotos do intruso", null, (_, _) => AbrirArquivo(PastaFotos));
         mais.DropDownItems.Add("Abrir histórico de alertas", null, (_, _) => AbrirArquivo(Config.ArquivoHistorico));
         mais.DropDownItems.Add("Abrir pasta de dados", null, (_, _) => AbrirArquivo(Config.Pasta));
@@ -245,6 +285,9 @@ public sealed class MainForm : Form
         abas.TabPages.Add(abaAlertas);
         abas.TabPages.Add(abaRede);
         abas.TabPages.Add(abaBlind);
+        var abaAtu = new TabPage("Atualizações");
+        abaAtu.Controls.Add(_abaAtualizacoes);
+        abas.TabPages.Add(abaAtu);
 
         Controls.Add(abas);
         Controls.Add(_painelStatus);
@@ -337,6 +380,8 @@ public sealed class MainForm : Form
                 if (!confiavel) _achados.Insert(0, _achadoEncerramento);
             }
             _achados.InsertRange(0, _achadosFora);
+            _achados.InsertRange(0, _achadosRansom);
+            if (_config.IscasAtivas) _ = Task.Run(() => { try { _iscas.ConferirTodas(); } catch { } });
             Guarda.SinalDeVida(_inicio);
             PreencherLista();
             _abaDispositivos.Recarregar();
@@ -941,6 +986,8 @@ public sealed class MainForm : Form
                     "acao:reiniciar" => Acoes.Desligar(reiniciar: true) is { } e3 ? "Erro: " + e3 : "🔄 Reiniciando em 30 s (/cancelar para desistir)",
                     "acao:voltei" => DesligarFora(remoto: true) ? "🏠 Modo \"Estou fora\" desligado" : "",
                     "acao:nao" => "Cancelado",
+                    var d when d.StartsWith("acao:matar:") && int.TryParse(d[11..], out int pidMatar) =>
+                        Acoes.EncerrarProcesso(pidMatar) is { } e5 ? "Não consegui encerrar: " + e5 : $"🛑 Processo {pidMatar} encerrado",
                     _ => "?"
                 };
                 await bot.ResponderBotaoAsync(u.CallbackId, resposta);
@@ -1083,6 +1130,58 @@ public sealed class MainForm : Form
         return sb.ToString();
     }
 
+    // ================================================================ Ransomware (arquivos-isca)
+
+    private void Ransomware(string oQue, string arquivo, List<Suspeito> suspeitos)
+    {
+        bool auto;
+        lock (_config) auto = _config.EncerrarRansomwareSozinho;
+
+        var encerrados = new List<string>();
+        if (auto)
+            foreach (var s in suspeitos.Where(s => s.EncerrarSozinho))
+                if (Acoes.EncerrarProcesso(s.Pid) is null) encerrados.Add(s.Descricao);
+        var restantes = suspeitos.Where(s => !encerrados.Contains(s.Descricao)).ToList();
+
+        var a = new Achado
+        {
+            Gravidade = Gravidade.Alerta,
+            Categoria = "Ransomware",
+            Titulo = $"🚨 POSSÍVEL RANSOMWARE: {oQue.ToLowerInvariant()} ({Path.GetFileName(arquivo)})" +
+                     (encerrados.Count > 0 ? $" — {encerrados.Count} programa(s) encerrado(s)" : ""),
+            Detalhe = $"Arquivo: {arquivo}\n" +
+                      (encerrados.Count > 0 ? "Encerrado(s) automaticamente:\n  " + string.Join("\n  ", encerrados) + "\n" : "") +
+                      (restantes.Count > 0 ? "Suspeitos:\n  " + string.Join("\n  ", restantes.Select(r => r.Descricao)) + "\n" : "Responsável não identificado.\n") +
+                      "Desconecte da internet e, se arquivos continuarem mudando, desligue o PC.",
+            Chave = $"ransom:{DateTime.Now:yyyyMMddHHmmss}",
+            Pid = restantes.FirstOrDefault()?.Pid
+        };
+        _jaAvisados.Add(a.ChaveAviso);
+        _achadosRansom.Insert(0, a);
+        _achados.Insert(0, a);
+        PreencherLista();
+        AtualizarStatus();
+        try { File.AppendAllText(Config.ArquivoHistorico, a + Environment.NewLine); } catch { }
+        _bandeja.ShowBalloonTip(15000, "🚨 Possível ransomware!", a.Titulo, ToolTipIcon.Error);
+
+        var bot = _telegram;
+        if (bot is not null)
+        {
+            var botoes = restantes.Where(r => !r.Confiavel).Take(3)
+                .Select(r => new[] { ($"🛑 Encerrar {r.Nome}", $"acao:matar:{r.Pid}") })
+                .Append(new[] { ("🔒 Bloquear o PC", "acao:bloquear"), ("⏻ Desligar o PC", "acao:desligar") })
+                .ToArray();
+            string texto = MensagemDe(a, "POSSÍVEL RANSOMWARE");
+            _ = Task.Run(async () => { try { await bot.EnviarAsync(texto, botoes); } catch { } });
+        }
+
+        var f = new RansomwareForm(oQue, arquivo, restantes, encerrados,
+            s => { var e = Acoes.EncerrarProcesso(s.Pid); if (e is not null) MessageBox.Show(this, e, "Não consegui encerrar"); },
+            () => Acoes.BloquearPc(),
+            () => { Dispensar(new[] { a }, pedirSenha: false); _ = Task.Run(_iscas.Recriar); });
+        f.Show();
+    }
+
     // ================================================================ Modo "Estou fora"
 
     private static string PastaFotos
@@ -1133,7 +1232,7 @@ public sealed class MainForm : Form
     }
 
     private bool EhDispensavel(Achado a) =>
-        _achadosFora.Contains(a) || ReferenceEquals(a, _achadoEncerramento);
+        _achadosFora.Contains(a) || _achadosRansom.Contains(a) || ReferenceEquals(a, _achadoEncerramento);
 
     /// <summary>Tira da lista alertas de eventos que já aconteceram e você já viu (ficam no histórico).</summary>
     private void Dispensar(IList<Achado> itens, bool pedirSenha = true)
@@ -1144,6 +1243,7 @@ public sealed class MainForm : Form
         foreach (var a in alvo)
         {
             _achadosFora.Remove(a);
+            _achadosRansom.Remove(a);
             _achados.Remove(a);
             if (ReferenceEquals(a, _achadoEncerramento)) _achadoEncerramento = null;
         }
@@ -1470,6 +1570,7 @@ public sealed class MainForm : Form
         {
             _timer.Dispose();
             _vigia?.Dispose();
+            _iscas.Dispose();
             _bandeja.Dispose();
         }
         base.Dispose(disposing);
